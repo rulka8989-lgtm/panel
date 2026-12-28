@@ -155,7 +155,10 @@ function Ssh-Step($name,$remote,$fatal,$setEnv){ return @{ Name=$name; Remote=$r
 
 function Git-DeployCmd {
   $dir=$script:cfg.REMOTE_DIR; $url=Repo-CloneUrl
-  return "command -v git >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y git >/dev/null 2>&1; }; if [ -d $dir/.git ]; then echo pull; git -C $dir fetch -q origin main && git -C $dir reset --hard -q origin/main; else echo clone; rm -rf $dir; git clone --depth 1 $url $dir; fi"
+  # data/ (база аккаунтов) НИКОГДА не трогаем: при первом переходе на git
+  # клонируем во временную папку и переносим туда существующий data/.
+  # data/ (база аккаунтов) НИКОГДА не трогаем.
+  return "command -v git >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y git >/dev/null 2>&1; }; if [ -d $dir/.git ]; then echo pull; git -C $dir fetch -q --depth 1 origin main && git -C $dir reset --hard -q origin/main; else echo first-git; tmp=`$(mktemp -d); git clone --depth 1 $url `$tmp/repo && { if [ -d $dir/data ]; then cp -r $dir/data `$tmp/repo/data; fi; rm -rf $dir; mv `$tmp/repo $dir; }; fi"
 }
 
 function Start-Tunnel {
@@ -275,7 +278,7 @@ try {
 
   $script:timer=New-Object System.Windows.Forms.Timer; $script:timer.Interval=300; $script:timer.Add_Tick({Pump})
 
-  Log 'Сборка 23 — git-деплой (код приходит на сервер из GitHub)'
+  Log 'Сборка 24 — git-деплой, база аккаунтов сохраняется'
   if ($cfg0.SRV_HOST){ Switch-Mode $true; Log ("Сервер: {0}. «Запустить» — подтянет последнюю версию и откроет." -f $cfg0.SRV_HOST) }
   else { Switch-Mode $false; Log 'Введи IP и пароль сервера, затем «Установить и запустить».' }
 
