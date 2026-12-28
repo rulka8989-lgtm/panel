@@ -356,7 +356,7 @@ async def account_health(api_id, api_hash, session_string, proxy=None, do_spam=T
 
 
 async def claim_username(api_id, api_hash, session_string, proxy=None,
-                         candidates=None, check_delay=3.0) -> dict:
+                         candidates=None, check_delay=3.0, progress_cb=None) -> dict:
     """Перебрать список юзернеймов, занять первый свободный. С задержками.
 
     Возвращает {claimed, taken[], checked, tried[], error}.
@@ -371,10 +371,14 @@ async def claim_username(api_id, api_hash, session_string, proxy=None,
     try:
         for cand in candidates:
             res["checked"] += 1
+            if progress_cb:
+                progress_cb(cand, "проверяю")
             try:
                 ok = await app.invoke(raw.functions.account.CheckUsername(username=cand))
             except Exception as e:  # noqa: BLE001
                 res["tried"].append([cand, "ошибка проверки: " + str(e)[:80]])
+                if progress_cb:
+                    progress_cb(cand, "ошибка проверки: " + str(e)[:60])
                 await asyncio.sleep(check_delay)
                 continue
             if ok:
@@ -382,12 +386,18 @@ async def claim_username(api_id, api_hash, session_string, proxy=None,
                     await app.set_username(cand)
                     res["claimed"] = cand
                     res["tried"].append([cand, "занят нами ✓"])
+                    if progress_cb:
+                        progress_cb(cand, "СВОБОДЕН — занял ✓")
                     return res
                 except Exception as e:  # noqa: BLE001
                     res["tried"].append([cand, "не удалось занять: " + str(e)[:80]])
+                    if progress_cb:
+                        progress_cb(cand, "свободен, но не занял: " + str(e)[:60])
             else:
                 res["taken"].append(cand)
                 res["tried"].append([cand, "уже занят"])
+                if progress_cb:
+                    progress_cb(cand, "занят")
             await asyncio.sleep(check_delay)
         return res
     except Exception as e:  # noqa: BLE001
@@ -578,7 +588,7 @@ async def login_submit_password(api_id, api_hash, session_string, password, prox
         await app.disconnect()
 
 
-async def check_many(accounts: list, store, concurrency: int = 5) -> dict:
+async def check_many(accounts: list, store, concurrency: int = 5, progress_cb=None) -> dict:
     """Массовая проверка живости аккаунтов через их прокси.
 
     accounts — список Account; store — Store для записи статусов.
@@ -587,18 +597,23 @@ async def check_many(accounts: list, store, concurrency: int = 5) -> dict:
     sem = asyncio.Semaphore(concurrency)
     result = {"ok": 0, "dead": 0}
 
+    done = {"n": 0}
+
     async def one(acc):
         async with sem:
             try:
                 api_id, api_hash, session_string, proxy = store.get_connection(acc.id)
                 who = await whoami(api_id, api_hash, session_string, proxy)
-                store.set_health(
-                    acc.id, "ready", who["id"], who["username"], None
-                )
+                store.set_health(acc.id, "ready", who["id"], who["username"], None)
                 result["ok"] += 1
+                st = "жив @" + (who["username"] or str(who["id"]))
             except Exception as e:  # noqa: BLE001
                 store.set_health(acc.id, "dead", error=str(e)[:300])
                 result["dead"] += 1
+                st = "мёртв: " + str(e)[:60]
+            done["n"] += 1
+            if progress_cb:
+                progress_cb(done["n"], len(accounts), f"{acc.label}: {st}")
 
     await asyncio.gather(*(one(a) for a in accounts))
     return result

@@ -1,0 +1,94 @@
+"""
+Простая система фоновых задач с живым прогрессом.
+
+Долгие операции (проверка аккаунтов, занятие юзернеймов, оформление)
+запускаются в отдельном потоке и обновляют статус, который интерфейс
+опрашивает (polling) и показывает в реальном времени.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+
+_jobs: dict = {}
+_lock = threading.Lock()
+_MAX_LOG = 400
+
+
+def new_job(title: str, total: int = 0) -> str:
+    jid = uuid.uuid4().hex
+    with _lock:
+        _jobs[jid] = {
+            "id": jid, "title": title, "status": "running",
+            "progress": 0, "total": total, "log": [],
+            "result": None, "error": None, "done": False,
+            "started": time.time(), "updated": time.time(),
+        }
+    # лёгкая чистка старых задач
+    _gc()
+    return jid
+
+
+def _gc():
+    now = time.time()
+    old = [k for k, v in _jobs.items() if v["done"] and now - v["updated"] > 3600]
+    for k in old:
+        _jobs.pop(k, None)
+
+
+def log(jid: str, msg: str):
+    with _lock:
+        j = _jobs.get(jid)
+        if j:
+            j["log"].append(time.strftime("%H:%M:%S") + "  " + str(msg))
+            if len(j["log"]) > _MAX_LOG:
+                j["log"] = j["log"][-_MAX_LOG:]
+            j["updated"] = time.time()
+
+
+def set_progress(jid: str, progress: int = None, total: int = None):
+    with _lock:
+        j = _jobs.get(jid)
+        if j:
+            if progress is not None:
+                j["progress"] = progress
+            if total is not None:
+                j["total"] = total
+            j["updated"] = time.time()
+
+
+def finish(jid: str, result=None, error: str = None):
+    with _lock:
+        j = _jobs.get(jid)
+        if j:
+            j["done"] = True
+            j["status"] = "error" if error else "done"
+            j["result"] = result
+            j["error"] = error
+            j["updated"] = time.time()
+
+
+def get(jid: str):
+    with _lock:
+        j = _jobs.get(jid)
+        return dict(j) if j else None
+
+
+def run_bg(title: str, target, total: int = 0) -> str:
+    """Запустить target(jid) в фоне. target сам пишет прогресс через log/set_progress/finish."""
+    jid = new_job(title, total)
+
+    def wrap():
+        try:
+            target(jid)
+            jcur = get(jid)
+            if jcur and not jcur["done"]:
+                finish(jid)
+        except Exception as e:  # noqa: BLE001
+            log(jid, "ОШИБКА: " + str(e))
+            finish(jid, error=str(e))
+
+    threading.Thread(target=wrap, daemon=True).start()
+    return jid

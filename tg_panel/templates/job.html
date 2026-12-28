@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Выполняется — TG Dispatcher{% endblock %}
+{% block body %}
+<h1 id="jtitle">{{ job.title if job else 'Задача' }}</h1>
+<p class="sub" id="jstatus">запускаю…</p>
+
+<div class="card">
+  <div style="height:10px;background:#0d1117;border-radius:999px;overflow:hidden;margin-bottom:6px">
+    <div id="bar" style="height:100%;width:0%;background:linear-gradient(90deg,#6366f1,#818cf8);transition:width .3s"></div>
+  </div>
+  <div class="mut" style="font-size:12px"><span id="pcount">0</span> из <span id="ptotal">0</span></div>
+
+  <div id="jlog" style="margin-top:14px;background:#0d1117;border:1px solid #1f2630;border-radius:10px;padding:12px;font-family:Consolas,monospace;font-size:12px;height:360px;overflow:auto;white-space:pre-wrap;color:#cbd5e1"></div>
+
+  <div id="jdone" style="display:none;margin-top:14px">
+    <a href="/" class="btn">← К аккаунтам</a>
+  </div>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+var JID="{{ jid }}";
+function render(j){
+  document.getElementById('jtitle').textContent=j.title||'Задача';
+  var st=j.status==='running'?'идёт…':(j.status==='error'?'ошибка':'готово');
+  document.getElementById('jstatus').textContent=st;
+  var total=j.total||0, prog=j.progress||0;
+  document.getElementById('ptotal').textContent=total;
+  document.getElementById('pcount').textContent=prog;
+  var pct=total?Math.round(prog/total*100):(j.done?100:8);
+  document.getElementById('bar').style.width=pct+'%';
+  if(j.status==='error'){ document.getElementById('bar').style.background='#f87171'; }
+  var log=document.getElementById('jlog');
+  var atBottom = log.scrollHeight-log.scrollTop-log.clientHeight < 40;
+  log.textContent=(j.log||[]).join('\n');
+  if(atBottom) log.scrollTop=log.scrollHeight;
+  if(j.done){ document.getElementById('jdone').style.display='block'; }
+  return j.done;
+}
+function poll(){
+  fetch('/job/'+JID).then(function(r){return r.json()}).then(function(j){
+    if(j.error){ document.getElementById('jstatus').textContent='задача не найдена'; return; }
+    var done=render(j);
+    if(!done) setTimeout(poll,1000);
+  }).catch(function(){ setTimeout(poll,2000); });
+}
+poll();
+</script>
+{% endblock %}

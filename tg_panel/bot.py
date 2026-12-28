@@ -215,14 +215,15 @@ def main():
                 print("[bot] backup error:", e)
 
     async def runner():
-        from pyrogram import idle
         await app.start()
-        app.loop.create_task(backup_loop())
-        print("[bot] запущен (ежевечерний бэкап включён)")
-        await idle()
-        await app.stop()
+        asyncio.create_task(backup_loop())
+        print("[bot] запущен (ежевечерний бэкап включён)", flush=True)
+        await asyncio.Event().wait()  # работаем, пока процесс жив
 
-    asyncio.run(runner())
+    try:
+        asyncio.run(runner())
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

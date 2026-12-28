@@ -23,13 +23,13 @@ from urllib.parse import urlencode
 
 from flask import Flask, redirect, render_template, request
 
-from . import analytics, converter
+from . import analytics, converter, jobs
 from .store import Store
 
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "25"
+PANEL_VERSION = "26"
 
 
 def get_api_saved():
@@ -151,34 +151,45 @@ def profile_apply():
             uf.save(p)
             avatars.append(p)
 
-    results = []
-    n = start_n
-    for i, a in enumerate(accounts):
-        conn = store.get_connection(a.id)
-        if not conn:
-            continue
-        api_id, api_hash, ss, proxy = conn
-        username = (uname_base + str(n)) if uname_base else None
-        n += 1
-        photo = None
-        if avatars:
-            photo = avatars[i % len(avatars)] if each_own else avatars[0]
-        try:
-            r = run_async(analytics.apply_profile(
-                api_id, api_hash, ss, proxy,
-                first_name=first, last_name=last, bio=bio,
-                username=username, photo_path=photo))
-            if r.get("username_final"):
-                store.set_health(a.id, "ready", a.tg_user_id, r["username_final"])
-            results.append((a.label, r))
-        except Exception as e:  # noqa: BLE001
-            results.append((a.label, {"ok": False, "errors": [str(e)[:120]]}))
-        if i < len(accounts) - 1 and pause:
-            time.sleep(pause)
+    def task(jid):
+        jobs.set_progress(jid, 0, len(accounts))
+        jobs.log(jid, f"Оформляю {len(accounts)} аккаунтов...")
+        ok = 0
+        n = start_n
+        for i, a in enumerate(accounts):
+            conn = store.get_connection(a.id)
+            if not conn:
+                continue
+            api_id, api_hash, ss, proxy = conn
+            username = (uname_base + str(n)) if uname_base else None
+            n += 1
+            photo = None
+            if avatars:
+                photo = avatars[i % len(avatars)] if each_own else avatars[0]
+            jobs.log(jid, f"▶ {a.label}{(' → @' + username) if username else ''}...")
+            try:
+                r = asyncio.run(analytics.apply_profile(
+                    api_id, api_hash, ss, proxy,
+                    first_name=first, last_name=last, bio=bio,
+                    username=username, photo_path=photo))
+                if r.get("username_final"):
+                    store.set_health(a.id, "ready", a.tg_user_id, r["username_final"])
+                if r.get("ok"):
+                    ok += 1
+                    jobs.log(jid, f"✓ {a.label}: " + ", ".join(r.get("changes", [])))
+                else:
+                    jobs.log(jid, f"⚠ {a.label}: " + "; ".join(r.get("errors", [])))
+            except Exception as e:  # noqa: BLE001
+                jobs.log(jid, f"✗ {a.label}: ошибка — {e}")
+            jobs.set_progress(jid, i + 1, len(accounts))
+            if i < len(accounts) - 1 and pause:
+                jobs.log(jid, f"   пауза {pause:g} сек...")
+                time.sleep(pause)
+        jobs.log(jid, f"Готово: успешно {ok} из {len(accounts)}")
+        jobs.finish(jid, result={"ok": ok, "total": len(accounts)})
 
-    ok = sum(1 for _, r in results if r.get("ok"))
-    errs = sum(len(r.get("errors", [])) for _, r in results)
-    return redir("/", msg=f"Оформление: успешно {ok} из {len(results)} (ошибок полей: {errs})")
+    jid = jobs.run_bg("Оформление профилей", task, len(accounts))
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/usernames", methods=["GET"])
@@ -210,57 +221,84 @@ def usernames_apply():
     except ValueError:
         acc_pause = 6.0
 
-    claimed = []
-    for i, a in enumerate(accounts):
-        if not pool:
-            break
-        conn = store.get_connection(a.id)
-        if not conn:
-            continue
-        api_id, api_hash, ss, proxy = conn
-        try:
-            r = run_async(analytics.claim_username(api_id, api_hash, ss, proxy,
-                                                   candidates=list(pool), check_delay=check_delay))
-        except Exception as e:  # noqa: BLE001
-            r = {"claimed": None, "taken": [], "error": str(e)[:120]}
-        for t in r.get("taken", []):
-            if t in pool:
-                pool.remove(t)
-        if r.get("claimed"):
-            if r["claimed"] in pool:
-                pool.remove(r["claimed"])
-            store.set_health(a.id, "ready", a.tg_user_id, r["claimed"])
-            claimed.append(f"{a.label} → @{r['claimed']}")
-        if i < len(accounts) - 1 and pool and acc_pause:
-            time.sleep(acc_pause)
+    def task(jid):
+        local_pool = list(pool)
+        jobs.set_progress(jid, 0, len(accounts))
+        jobs.log(jid, f"Список: {len(local_pool)} юзернеймов. Аккаунтов: {len(accounts)}.")
+        claimed = []
+        for i, a in enumerate(accounts):
+            if not local_pool:
+                jobs.log(jid, "Свободных кандидатов не осталось — стоп.")
+                break
+            jobs.log(jid, f"▶ {a.label}: ищу свободный из {len(local_pool)}...")
+            conn = store.get_connection(a.id)
+            if not conn:
+                continue
+            api_id, api_hash, ss, proxy = conn
 
-    if claimed:
-        return redir("/", msg="Заняли юзернеймы: " + "; ".join(claimed) + f". Осталось в списке свободных кандидатов: {len(pool)}")
-    return redir("/usernames", err="Ни один юзернейм не удалось занять (все заняты или ошибки). Осталось кандидатов: " + str(len(pool)))
+            def cb(u, st, _lbl=a.label):
+                jobs.log(jid, f"   {_lbl}: @{u} — {st}")
+            try:
+                r = asyncio.run(analytics.claim_username(
+                    api_id, api_hash, ss, proxy,
+                    candidates=list(local_pool), check_delay=check_delay, progress_cb=cb))
+            except Exception as e:  # noqa: BLE001
+                r = {"claimed": None, "taken": [], "error": str(e)[:120]}
+                jobs.log(jid, f"   {a.label}: ошибка — {e}")
+            for t in r.get("taken", []):
+                if t in local_pool:
+                    local_pool.remove(t)
+            if r.get("claimed"):
+                if r["claimed"] in local_pool:
+                    local_pool.remove(r["claimed"])
+                store.set_health(a.id, "ready", a.tg_user_id, r["claimed"])
+                claimed.append(f"{a.label} → @{r['claimed']}")
+                jobs.log(jid, f"✓ {a.label} занял @{r['claimed']}")
+            else:
+                jobs.log(jid, f"✗ {a.label}: ничего свободного не нашёл")
+            jobs.set_progress(jid, i + 1, len(accounts))
+            if i < len(accounts) - 1 and local_pool and acc_pause:
+                jobs.log(jid, f"   пауза {acc_pause:g} сек...")
+                time.sleep(acc_pause)
+        jobs.finish(jid, result={"claimed": claimed, "left": len(local_pool)})
+
+    jid = jobs.run_bg("Занятие юзернеймов", task, len(accounts))
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/account/<int:account_id>")
 def account_detail(account_id: int):
     acc = store.get_account(account_id)
     conn = store.get_connection(account_id)
-    health, err, curip = None, "", None
     if not acc or not conn:
-        err = "Аккаунт не найден"
-    else:
-        api_id, api_hash, ss, proxy = conn
-        do_spam = request.args.get("spam") == "1"
-        try:
-            curip = analytics.proxy_ip(proxy)
-        except Exception:  # noqa: BLE001
-            curip = None
-        try:
-            health = run_async(analytics.account_health(api_id, api_hash, ss, proxy, do_spam=do_spam))
-            if health.get("username") is not None or health.get("id"):
-                store.set_health(account_id, "ready", health.get("id"), health.get("username"))
-        except Exception as e:  # noqa: BLE001
-            err = err_detail(e)
-    return render_template("account.html", acc=acc, health=health, err=err,
-                           proxy=conn[3] if conn else None, curip=curip)
+        return render_template("account.html", acc=acc, err="Аккаунт не найден", proxy=None)
+    # Страница открывается мгновенно; данные подтянет JS через /account/<id>/health
+    return render_template("account.html", acc=acc, err="", proxy=conn[3])
+
+
+@app.route("/account/<int:account_id>/health")
+def account_health_json(account_id: int):
+    from flask import jsonify
+    conn = store.get_connection(account_id)
+    acc = store.get_account(account_id)
+    if not conn or not acc:
+        return jsonify({"error": "нет аккаунта"}), 404
+    api_id, api_hash, ss, proxy = conn
+    do_spam = request.args.get("spam") == "1"
+    out = {"error": None}
+    try:
+        out["curip"] = analytics.proxy_ip(proxy)
+    except Exception:  # noqa: BLE001
+        out["curip"] = None
+    try:
+        h = run_async(analytics.account_health(api_id, api_hash, ss, proxy, do_spam=do_spam))
+        if h.get("id"):
+            store.set_health(account_id, "ready", h.get("id"), h.get("username"))
+        out["health"] = h
+    except Exception as e:  # noqa: BLE001
+        out["error"] = err_detail(e)
+        store.set_health(account_id, "dead", error=str(e)[:200])
+    return jsonify(out)
 
 
 @app.route("/settings/bot", methods=["POST"])
@@ -357,6 +395,21 @@ def index():
     )
 
 
+@app.route("/job/<jid>")
+def job_json(jid):
+    from flask import jsonify
+    j = jobs.get(jid)
+    if not j:
+        return jsonify({"error": "not found"}), 404
+    return jsonify(j)
+
+
+@app.route("/job/<jid>/view")
+def job_view(jid):
+    j = jobs.get(jid)
+    return render_template("job.html", job=j, jid=jid)
+
+
 def _ids_from(val):
     out = []
     for p in (val or "").split(","):
@@ -372,8 +425,22 @@ def accounts_check_selected():
     accounts = [a for a in store.list_accounts() if a.id in ids]
     if not accounts:
         return redir("/", err="Не выбраны аккаунты")
-    res = run_async(analytics.check_many(accounts, store))
-    return redir("/", msg=f"Проверено {len(accounts)}: живых {res['ok']}, мёртвых {res['dead']}")
+    return _start_check_job(accounts)
+
+
+def _start_check_job(accounts):
+    def task(jid):
+        jobs.set_progress(jid, 0, len(accounts))
+        jobs.log(jid, f"Проверяю {len(accounts)} аккаунтов...")
+
+        def cb(n, total, msg):
+            jobs.set_progress(jid, n, total)
+            jobs.log(jid, msg)
+        res = asyncio.run(analytics.check_many(accounts, store, progress_cb=cb))
+        jobs.log(jid, f"Готово: живых {res['ok']}, мёртвых {res['dead']}")
+        jobs.finish(jid, result=res)
+    jid = jobs.run_bg("Проверка аккаунтов", task, len(accounts))
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/export.csv")
@@ -514,8 +581,7 @@ def accounts_check_all():
     accounts = store.list_accounts(group or None)
     if not accounts:
         return redir("/", err="Нет аккаунтов для проверки")
-    res = run_async(analytics.check_many(accounts, store))
-    return redir("/", msg=f"Проверено: живых {res['ok']}, мёртвых {res['dead']}")
+    return _start_check_job(accounts)
 
 
 @app.route("/accounts/proxy", methods=["POST"])
