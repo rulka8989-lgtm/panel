@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+{% block title %}Аккаунты — TG Dispatcher{% endblock %}
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% endblock %}
+{% block body %}
+
+<h1>Аккаунты</h1>
+<p class="sub">{{ accounts|length }} аккаунтов · живых {{ ready }} · ограничены/прочие {{ other }} · мёртвых {{ dead }}</p>
+
+<div style="display:grid;grid-template-columns:2fr 1fr;gap:16px;align-items:start;margin-bottom:16px">
+  <div>
+    <div class="kpis" style="margin:0">
+      <div class="kpi"><div class="v">{{ accounts|length }}</div><div class="l">всего</div></div>
+      <div class="kpi"><div class="v" style="color:var(--ok)">{{ ready }}</div><div class="l">живых</div></div>
+      <div class="kpi"><div class="v" style="color:var(--bad)">{{ dead }}</div><div class="l">мёртвых</div></div>
+      <div class="kpi"><div class="v" style="color:var(--mut)">{{ other }}</div><div class="l">прочие</div></div>
+    </div>
+  </div>
+  <div class="card" style="margin:0;display:flex;align-items:center;justify-content:center;min-height:140px">
+    <canvas id="donut" width="150" height="150" aria-label="Статусы аккаунтов"></canvas>
+  </div>
+</div>
+
+<details class="add">
+  <summary>＋ Добавить аккаунты и настройки (API, прокси, телефон, session, бот)</summary>
+  <div style="margin-top:14px">
+
+    <div class="card">
+      <h2>🔑 API-доступ (один раз на все аккаунты)</h2>
+      {% if api_saved %}<p class="mut">Сохранён api_id <b>{{ api_id_val }}</b> — подставляется автоматически.</p>
+      {% else %}<p class="mut">Введи api_id/api_hash один раз (my.telegram.org) — дальше вводить не нужно.</p>{% endif %}
+      <form method="post" action="/settings/api">
+        <div class="row">
+          <div><label>api_id</label><input name="api_id" type="number" value="{{ api_id_val }}" required></div>
+          <div><label>api_hash {% if api_saved %}(пусто = не менять){% endif %}</label><input name="api_hash" {% if not api_saved %}required{% endif %}></div>
+        </div>
+        <button type="submit">Сохранить API</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>🌐 Общий прокси (один на все)</h2>
+      {% if shared_proxy_str %}<p class="mut">Сейчас: <b>{{ shared_proxy_str }}</b> — для всех без своего прокси. Подходит для ротационного.</p>
+      {% else %}<p class="mut">Ротационный прокси (один адрес — много IP): впиши один раз для всех.</p>{% endif %}
+      <form method="post" action="/settings/proxy_shared">
+        <label>scheme://user:pass@host:port (пусто = убрать)</label>
+        <input name="shared_proxy" value="{{ shared_proxy_str }}" placeholder="socks5://user:pass@host:port">
+        <label style="display:inline-flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" name="force_all" value="1" style="width:auto"> включить для ВСЕХ (очистить индивидуальные)</label>
+        <div><button type="submit">Сохранить общий прокси</button></div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>➕ По номеру телефона</h2>
+      <p class="mut">Номер → код из Telegram → (2FA) → аккаунт в базе.</p>
+      <form method="post" action="/login/start">
+        <div class="row">
+          <div><label>Метка</label><input name="label" placeholder="основной"></div>
+          <div><label>Группа</label><input name="group_label" placeholder="реклама"></div>
+        </div>
+        {% if not api_saved %}<div class="row"><div><label>api_id</label><input name="api_id" type="number" required></div><div><label>api_hash</label><input name="api_hash" required></div></div>{% endif %}
+        <label>Номер (+79991234567)</label><input name="phone" placeholder="+7..." required>
+        <label>Прокси (необязательно)</label><input name="proxy" placeholder="socks5://host:port">
+        <button type="submit">Получить код →</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>🔑 Session string / 📁 .session</h2>
+      <form method="post" action="/accounts/add" style="margin-bottom:14px">
+        <div class="row"><div><label>Метка</label><input name="label" required></div><div><label>Группа</label><input name="group_label"></div></div>
+        {% if not api_saved %}<div class="row"><div><label>api_id</label><input name="api_id" type="number" required></div><div><label>api_hash</label><input name="api_hash" required></div></div>{% endif %}
+        <label>Прокси (необязательно)</label><input name="proxy" placeholder="socks5://host:port">
+        <label>Pyrogram session string</label><textarea name="session_string" required></textarea>
+        <button type="submit">Добавить session string</button>
+      </form>
+      <form method="post" action="/accounts/convert" enctype="multipart/form-data">
+        <div class="row"><div><label>Метка</label><input name="label" required></div><div><label>Группа</label><input name="group_label"></div></div>
+        {% if not api_saved %}<div class="row"><div><label>api_id</label><input name="api_id" type="number" required></div><div><label>api_hash</label><input name="api_hash" required></div></div>{% endif %}
+        <label>Файл .session (Telethon)</label><input name="file" type="file" accept=".session" required>
+        <button class="ghost" type="submit">Конвертировать .session</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>🤖 Управление через бота</h2>
+      {% if bot_token_set and bot_owner %}<p class="mut">Бот настроен (id {{ bot_owner }}). В Telegram: /start.</p>
+      {% else %}<p class="mut">@BotFather → токен. Боту /id → твой user_id. Впиши сюда.</p>{% endif %}
+      <form method="post" action="/settings/bot">
+        <div class="row"><div><label>Токен бота {% if bot_token_set %}(пусто=не менять){% endif %}</label><input name="bot_token" placeholder="123456:AA..."></div>
+        <div><label>Твой user_id</label><input name="bot_owner_id" value="{{ bot_owner }}" placeholder="123456789"></div></div>
+        <button type="submit">Сохранить и запустить бота</button>
+      </form>
+    </div>
+  </div>
+</details>
+
+<div class="card">
+  <div class="toolbar">
+    <input id="q" class="grow" placeholder="🔎 поиск по метке или @юзернейму" oninput="applyFilters()">
+    <button class="chip on" data-st="" onclick="setStatus(this,'')">Все</button>
+    <button class="chip" data-st="ready" onclick="setStatus(this,'ready')">Живые</button>
+    <button class="chip" data-st="dead" onclick="setStatus(this,'dead')">Мёртвые</button>
+    {% if groups %}
+    <select id="grp" onchange="applyFilters()" style="width:auto"><option value="">все группы</option>{% for g in groups %}<option value="{{ g }}">{{ g }}</option>{% endfor %}</select>
+    {% endif %}
+    <select id="sort" onchange="applyFilters()" style="width:auto">
+      <option value="added">по дате</option><option value="label">по метке</option><option value="status">по статусу</option>
+    </select>
+    <form method="post" action="/accounts/check_all" style="margin:0"><button class="ghost btn sm" type="submit">↻ Проверить все</button></form>
+  </div>
+
+  <div id="bulkbar" class="bulkbar">
+    <span><b id="selcount">0</b> выбрано</span>
+    <button class="ghost btn sm" type="button" onclick="bulkCheck()">Проверить выбранные</button>
+    <button class="ghost btn sm" type="button" onclick="bulkProfile()">Оформить профиль</button>
+    <button class="ghost btn sm" type="button" onclick="bulkExport()">Экспорт выбранных</button>
+    <button class="ghost btn sm" type="button" onclick="clearSel()">Снять выбор</button>
+  </div>
+
+  {% if accounts %}
+  <table id="tbl">
+    <thead><tr>
+      <th style="width:30px"><input type="checkbox" id="selall" onchange="toggleAll(this)" style="width:auto"></th>
+      <th>Метка</th><th>Аккаунт</th><th>Возраст≈</th><th>Группа</th><th>Статус</th><th>Прокси</th><th></th>
+    </tr></thead>
+    <tbody>
+    {% for a in accounts %}
+    <tr data-id="{{ a.id }}" data-status="{{ a.status }}" data-group="{{ a.group_label }}"
+        data-label="{{ (a.label ~ ' ' ~ (a.username or '')) | lower }}" data-added="{{ a.added_at }}">
+      <td><input type="checkbox" class="selrow" value="{{ a.id }}" onchange="updateSel()" style="width:auto"></td>
+      <td><a href="/account/{{ a.id }}">{{ a.label }}</a></td>
+      <td>{% if a.username %}@{{ a.username }}{% else %}<span class="mut">id {{ a.tg_user_id or '—' }}</span>{% endif %}</td>
+      <td class="mut">{{ a.age_est or '—' }}</td>
+      <td class="mut">{{ a.group_label or '—' }}</td>
+      <td><span class="pill {{ 'ok' if a.status=='ready' else ('bad' if a.status=='dead' else 'new') }}" title="{{ a.last_error or '' }}">{{ a.status }}</span></td>
+      <td class="mut" style="font-size:12px">{% if a.proxy %}{{ a.proxy.scheme }}://{{ a.proxy.hostname }}{% elif shared_proxy_str %}общий{% else %}—{% endif %}</td>
+      <td><a href="/account/{{ a.id }}" class="btn ghost sm">подробнее</a></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p id="empty" class="mut" style="display:none;padding:14px">Ничего не найдено по фильтру.</p>
+  {% else %}
+  <p class="mut">Пока пусто — добавь аккаунты через «＋ Добавить» выше.</p>
+  {% endif %}
+</div>
+
+<form id="bulkform" method="post" style="display:none"><input type="hidden" name="ids" id="bulkids"></form>
+
+{% endblock %}
+{% block scripts %}
+<script>
+var curStatus="";
+function setStatus(btn,st){curStatus=st;document.querySelectorAll('.chip').forEach(function(c){c.classList.toggle('on',c===btn)});applyFilters();}
+function applyFilters(){
+  var q=(document.getElementById('q').value||'').toLowerCase();
+  var grp=(document.getElementById('grp')?document.getElementById('grp').value:'');
+  var sort=document.getElementById('sort').value;
+  var rows=[].slice.call(document.querySelectorAll('#tbl tbody tr'));
+  var shown=0;
+  rows.forEach(function(r){
+    var ok=true;
+    if(q && r.dataset.label.indexOf(q)<0) ok=false;
+    if(curStatus && r.dataset.status!==curStatus) ok=false;
+    if(grp && r.dataset.group!==grp) ok=false;
+    r.style.display=ok?'':'none'; if(ok)shown++;
+  });
+  var tb=document.querySelector('#tbl tbody');
+  if(tb){
+    var vis=rows.filter(function(r){return r.style.display!=='none'});
+    vis.sort(function(a,b){
+      if(sort==='label')return a.dataset.label.localeCompare(b.dataset.label);
+      if(sort==='status')return a.dataset.status.localeCompare(b.dataset.status);
+      return parseFloat(b.dataset.added||0)-parseFloat(a.dataset.added||0);
+    });
+    vis.forEach(function(r){tb.appendChild(r)});
+  }
+  var e=document.getElementById('empty'); if(e)e.style.display=shown?'none':'block';
+}
+function toggleAll(cb){document.querySelectorAll('.selrow').forEach(function(c){if(c.closest('tr').style.display!=='none')c.checked=cb.checked});updateSel();}
+function selectedIds(){return [].slice.call(document.querySelectorAll('.selrow:checked')).map(function(c){return c.value});}
+function updateSel(){var n=selectedIds().length;document.getElementById('selcount').textContent=n;document.getElementById('bulkbar').classList.toggle('show',n>0);}
+function clearSel(){document.querySelectorAll('.selrow,#selall').forEach(function(c){c.checked=false});updateSel();}
+function bulkSubmit(action){var ids=selectedIds();if(!ids.length)return;var f=document.getElementById('bulkform');f.action=action;document.getElementById('bulkids').value=ids.join(',');f.submit();}
+function bulkCheck(){bulkSubmit('/accounts/check_selected');}
+function bulkProfile(){var ids=selectedIds();if(!ids.length)return;location.href='/profile?ids='+ids.join(',');}
+function bulkExport(){var ids=selectedIds();if(!ids.length)return;location.href='/export.csv?ids='+ids.join(',');}
+(function(){
+  var el=document.getElementById('donut'); if(!el||!window.Chart)return;
+  new Chart(el,{type:'doughnut',data:{labels:['Живые','Мёртвые','Прочие'],
+    datasets:[{data:[{{ ready }},{{ dead }},{{ other }}],backgroundColor:['#4ade80','#f87171','#8793a3'],borderWidth:0}]},
+    options:{plugins:{legend:{labels:{color:'#8793a3',font:{size:11},boxWidth:10}}},cutout:'62%'}});
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Аккаунт — TG Dispatcher{% endblock %}
+{% block body %}
+
+<p class="mut"><a href="/">← ко всем аккаунтам</a></p>
+
+<div class="card">
+  <h2>{% if acc %}{{ acc.label }}{% else %}Аккаунт{% endif %}</h2>
+
+  {% if health %}
+  <div style="margin-bottom:6px">
+    <span style="font-size:18px;font-weight:600">{{ health.first_name }} {{ health.last_name }}</span>
+    {% if health.username %}<span class="mut">@{{ health.username }}</span>{% endif %}
+    {% if health.premium %}<span class="pill" style="color:#c4b5fd;background:#241a3a">premium</span>{% endif %}
+    {% if health.verified %}<span class="pill ok">verified</span>{% endif %}
+  </div>
+  <p class="mut" style="font-size:12px">{{ health.phone or '—' }} · id {{ health.id }} · DC {{ health.dc or '—' }} · был {{ health.status or '—' }}</p>
+
+  <div class="kpis" style="margin-top:12px">
+    <div class="kpi"><div class="v" style="font-size:16px">{{ health.age }}</div><div class="l">возраст ≈</div></div>
+    <div class="kpi"><div class="v" style="font-size:16px">{% if health.twofa is none %}?{% elif health.twofa %}вкл{% else %}выкл{% endif %}</div><div class="l">2FA</div></div>
+    <div class="kpi"><div class="v" style="font-size:16px">{{ 'есть' if health.premium else 'нет' }}</div><div class="l">premium</div></div>
+    <div class="kpi">
+      {% if health.spam is none %}
+      <div class="v" style="font-size:16px">—</div><div class="l">спам: <a href="/account/{{ acc.id }}?spam=1">проверить</a></div>
+      {% elif health.spam.limited is none %}
+      <div class="v" style="font-size:16px">?</div><div class="l">спам: не удалось</div>
+      {% elif health.spam.limited %}
+      <div class="v" style="font-size:16px;color:#fca5a5">лимит</div><div class="l">спам-ограничение</div>
+      {% else %}
+      <div class="v" style="font-size:16px;color:#4ade80">чисто</div><div class="l">спам-блока нет</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div style="margin-top:8px">
+    <div class="mut" style="font-size:12px;margin-bottom:6px">Заполненность профиля</div>
+    <span class="pill {{ 'ok' if health.profile.name else 'bad' }}">имя {{ '✓' if health.profile.name else '✗' }}</span>
+    <span class="pill {{ 'ok' if health.profile.username else 'bad' }}">юзернейм {{ '✓' if health.profile.username else '✗' }}</span>
+    <span class="pill {{ 'ok' if health.profile.photo else 'bad' }}">аватар {{ '✓' if health.profile.photo else '✗' }}</span>
+    <span class="pill {{ 'ok' if health.profile.bio else 'bad' }}">био {{ '✓' if health.profile.bio else '✗' }}</span>
+  </div>
+  {% if health.bio %}<p class="mut" style="font-size:12px;margin-top:8px">Био: {{ health.bio }}</p>{% endif %}
+
+  {% if health.spam and health.spam.text %}
+  <p class="mut" style="font-size:11px;margin-top:8px">@SpamBot: {{ health.spam.text }}</p>
+  {% endif %}
+
+  <div style="margin-top:12px">
+    <div class="mut" style="font-size:12px;margin-bottom:4px">Прокси / выход</div>
+    {% if proxy %}<div style="font-size:13px">{{ proxy.scheme }}://{{ proxy.hostname }}:{{ proxy.port }}</div>
+    {% else %}<div class="mut" style="font-size:13px">без прокси (прямое подключение с сервера)</div>{% endif %}
+  </div>
+
+  <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
+    <a href="/account/{{ acc.id }}" class="btn ghost">Обновить</a>
+    <a href="/account/{{ acc.id }}?spam=1" class="btn ghost">Проверить спам</a>
+    <a href="/dialogs/{{ acc.id }}" class="btn ghost">Диалоги / площадки</a>
+    <a href="/profile?ids={{ acc.id }}" class="btn ghost">Оформить профиль</a>
+  </div>
+  {% elif not err %}
+  <p class="mut">Загружаю данные аккаунта…</p>
+  {% endif %}
+</div>
+
+{% endblock %}

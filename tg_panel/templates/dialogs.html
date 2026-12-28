@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Диалоги — TG Dispatcher{% endblock %}
+{% block body %}
+<div class="card">
+  <h2>Каналы и группы аккаунта ({{ rows|length }})</h2>
+  <p class="mut"><a href="/">← к аккаунтам</a></p>
+  {% if rows %}
+  <table>
+    <tr><th>Название</th><th>Юзернейм</th><th>Тип</th><th>Участников</th><th></th></tr>
+    {% for r in rows %}
+    <tr>
+      <td>{{ r.title }}</td>
+      <td>{% if r.username %}@{{ r.username }}{% else %}<span class="mut">—</span>{% endif %}</td>
+      <td><span class="pill">{{ r.type }}</span></td>
+      <td>{{ r.members or '—' }}</td>
+      <td><a href="/analyze">анализ →</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="mut">Ничего не нашлось.</p>
+  {% endif %}
+</div>
+{% endblock %}

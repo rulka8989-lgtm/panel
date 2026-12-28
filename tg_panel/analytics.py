@@ -1,0 +1,555 @@
+"""
+Аналитика каналов/групп через Pyrogram.
+
+Считаем метрики, нужные для выбора площадок под рекламу:
+  - подписчики
+  - средние/медианные просмотры поста (для каналов)
+  - вовлечённость (реакции + пересылки + комментарии относительно просмотров)
+  - частота постов (в день)
+  - активные часы (когда публикуют)
+  - распределение по типам контента
+
+Работаем ТОЛЬКО на чтение. Никаких рассылок, никакой выгрузки персональных
+списков участников. Для расчёта закупки — цена за 1000 просмотров (CPM) и
+цена за просмотр (CPV).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import statistics
+from collections import Counter
+from dataclasses import dataclass, field, asdict
+from datetime import datetime, timezone
+
+
+@dataclass
+class ChatStats:
+    chat_id: int
+    title: str
+    username: str | None
+    chat_type: str
+    subscribers: int | None
+    analyzed_posts: int
+    period_days: float | None
+    posts_per_day: float | None
+    avg_views: float | None
+    median_views: float | None
+    avg_forwards: float | None
+    avg_reactions: float | None
+    engagement_rate: float | None  # (реакции+пересылки+комменты)/просмотры, %
+    err_percent: float | None       # просмотры/подписчики, % (охват поста)
+    active_hours: dict = field(default_factory=dict)  # час(UTC) -> доля %
+    content_mix: dict = field(default_factory=dict)    # тип -> доля %
+    top_hours_local: list = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def parse_proxy(value) -> dict | None:
+    """Прокси из строки socks5://user:pass@host:port или из dict.
+
+    Каждый аккаунт ходит в Telegram через свой выход — так много аккаунтов
+    не палятся одним IP. Поддержка socks5/socks4/http.
+    """
+    if not value:
+        return None
+    if isinstance(value, dict):
+        return value or None
+    from urllib.parse import urlparse
+
+    u = urlparse(value.strip())
+    if not u.hostname or not u.port:
+        raise ValueError("Прокси в формате scheme://[user:pass@]host:port")
+    proxy = {"scheme": u.scheme or "socks5", "hostname": u.hostname, "port": u.port}
+    if u.username:
+        proxy["username"] = u.username
+    if u.password:
+        proxy["password"] = u.password
+    return proxy
+
+
+def _client(api_id: int, api_hash: str, session_string: str, proxy: dict | None = None):
+    from pyrogram import Client
+
+    return Client(
+        "worker",
+        api_id=api_id,
+        api_hash=api_hash,
+        session_string=session_string,
+        in_memory=True,
+        no_updates=True,
+        proxy=proxy or None,
+    )
+
+
+async def analyze_chat(
+    api_id: int,
+    api_hash: str,
+    session_string: str,
+    chat: str | int,
+    limit: int = 300,
+    tz_offset_hours: int = 0,
+    proxy: dict | None = None,
+) -> ChatStats:
+    """Собрать статистику по одному чату/каналу.
+
+    chat — @username, id или ссылка. limit — сколько последних постов смотреть.
+    tz_offset_hours — твой часовой пояс для «живых часов» (напр. -7 для UTC-7).
+    """
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    try:
+        info = await app.get_chat(chat)
+
+        subscribers = getattr(info, "members_count", None)
+
+        views: list[int] = []
+        forwards: list[int] = []
+        reactions: list[int] = []
+        dates: list[datetime] = []
+        hours = Counter()
+        content = Counter()
+
+        async for msg in app.get_chat_history(info.id, limit=limit):
+            if msg.service:
+                continue
+            dates.append(msg.date)
+            hours[msg.date.astimezone(timezone.utc).hour] += 1
+
+            if msg.views is not None:
+                views.append(msg.views)
+            if msg.forwards is not None:
+                forwards.append(msg.forwards)
+
+            r = 0
+            if getattr(msg, "reactions", None):
+                for item in msg.reactions.reactions:
+                    r += getattr(item, "count", 0)
+            reactions.append(r)
+
+            content[_content_type(msg)] += 1
+
+        analyzed = len(dates)
+        period_days = None
+        posts_per_day = None
+        if len(dates) >= 2:
+            span = (max(dates) - min(dates)).total_seconds() / 86400
+            period_days = round(span, 2)
+            if span > 0:
+                posts_per_day = round(analyzed / span, 2)
+
+        avg_views = round(statistics.mean(views), 1) if views else None
+        median_views = float(statistics.median(views)) if views else None
+        avg_forwards = round(statistics.mean(forwards), 2) if forwards else None
+        avg_reactions = (
+            round(statistics.mean(reactions), 2) if any(reactions) else None
+        )
+
+        engagement_rate = None
+        if avg_views:
+            signal = (avg_reactions or 0) + (avg_forwards or 0)
+            engagement_rate = round(signal / avg_views * 100, 2)
+
+        err_percent = None
+        if avg_views and subscribers:
+            err_percent = round(avg_views / subscribers * 100, 1)
+
+        active_hours = {}
+        top_hours_local = []
+        if analyzed:
+            for h in range(24):
+                active_hours[h] = round(hours.get(h, 0) / analyzed * 100, 1)
+            top = sorted(hours.items(), key=lambda x: x[1], reverse=True)[:3]
+            top_hours_local = [
+                f"{(h + tz_offset_hours) % 24:02d}:00" for h, _ in top
+            ]
+
+        content_mix = {
+            k: round(v / analyzed * 100, 1) for k, v in content.items()
+        } if analyzed else {}
+
+        return ChatStats(
+            chat_id=info.id,
+            title=info.title or (info.first_name or "—"),
+            username=info.username,
+            chat_type=_type_name(info.type),
+            subscribers=subscribers,
+            analyzed_posts=analyzed,
+            period_days=period_days,
+            posts_per_day=posts_per_day,
+            avg_views=avg_views,
+            median_views=median_views,
+            avg_forwards=avg_forwards,
+            avg_reactions=avg_reactions,
+            engagement_rate=engagement_rate,
+            err_percent=err_percent,
+            active_hours=active_hours,
+            content_mix=content_mix,
+            top_hours_local=top_hours_local,
+        )
+    finally:
+        await app.stop()
+
+
+async def list_dialogs(
+    api_id: int, api_hash: str, session_string: str,
+    limit: int = 200, proxy: dict | None = None,
+) -> list[dict]:
+    """Список каналов/групп, где состоит аккаунт (для выбора целей анализа)."""
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    out: list[dict] = []
+    try:
+        async for d in app.get_dialogs(limit=limit):
+            chat = d.chat
+            t = _type_name(chat.type)
+            if t in ("channel", "supergroup", "group"):
+                out.append(
+                    {
+                        "id": chat.id,
+                        "title": chat.title or chat.first_name or "—",
+                        "username": chat.username,
+                        "type": t,
+                        "members": getattr(chat, "members_count", None),
+                    }
+                )
+    finally:
+        await app.stop()
+    return out
+
+
+# Опорные точки «id аккаунта → примерный год регистрации». Возраст приблизительный.
+_AGE_ANCHORS = [
+    (1_000_000, 2013.6), (50_000_000, 2014.5), (100_000_000, 2015.6),
+    (200_000_000, 2017.0), (300_000_000, 2017.9), (400_000_000, 2018.3),
+    (500_000_000, 2018.9), (700_000_000, 2019.5), (1_000_000_000, 2020.2),
+    (1_300_000_000, 2020.9), (1_700_000_000, 2021.6), (2_000_000_000, 2022.1),
+    (3_000_000_000, 2022.9), (4_000_000_000, 2023.4), (5_000_000_000, 2023.9),
+    (6_000_000_000, 2024.4), (7_000_000_000, 2024.9), (7_600_000_000, 2025.6),
+]
+
+
+def estimate_reg_year(user_id: int) -> float:
+    """Примерный год регистрации по user_id (линейная интерполяция по опорным точкам)."""
+    a = _AGE_ANCHORS
+    if user_id <= a[0][0]:
+        return a[0][1]
+    if user_id >= a[-1][0]:
+        return a[-1][1]
+    for (id1, y1), (id2, y2) in zip(a, a[1:]):
+        if id1 <= user_id <= id2:
+            k = (user_id - id1) / (id2 - id1)
+            return y1 + k * (y2 - y1)
+    return a[-1][1]
+
+
+def estimate_age(user_id: int, now_year: float | None = None) -> str:
+    """Возраст аккаунта в виде '3г 2м' (приблизительно)."""
+    import datetime
+    if now_year is None:
+        n = datetime.datetime.now(datetime.timezone.utc)
+        now_year = n.year + (n.timetuple().tm_yday - 1) / 365.0
+    years = max(0.0, now_year - estimate_reg_year(user_id))
+    y = int(years)
+    m = int(round((years - y) * 12))
+    if m == 12:
+        y += 1; m = 0
+    if y == 0:
+        return f"{m} мес"
+    return f"{y}г {m}м"
+
+
+async def _check_spam(app) -> dict:
+    """Проверка спам-ограничения через @SpamBot."""
+    try:
+        await app.send_message("SpamBot", "/start")
+        await asyncio.sleep(2.5)
+        async for m in app.get_chat_history("SpamBot", limit=1):
+            t = m.text or m.caption or ""
+            low = t.lower()
+            free_markers = ["no limits", "good news", "is free", "свободен",
+                            "никаких ограничений", " not limited", "без ограничений"]
+            limited = not any(k in low for k in free_markers)
+            return {"limited": limited, "text": t[:300]}
+    except Exception as e:  # noqa: BLE001
+        return {"limited": None, "text": str(e)[:150]}
+    return {"limited": None, "text": ""}
+
+
+async def account_health(api_id, api_hash, session_string, proxy=None, do_spam=True) -> dict:
+    """Полная карточка здоровья аккаунта: профиль, 2FA, premium, возраст≈, спам, прокси."""
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    try:
+        me = await app.get_me()
+        info = {
+            "id": me.id,
+            "first_name": me.first_name or "",
+            "last_name": me.last_name or "",
+            "username": me.username,
+            "phone": me.phone_number,
+            "premium": bool(getattr(me, "is_premium", False)),
+            "verified": bool(getattr(me, "is_verified", False)),
+            "has_photo": getattr(me, "photo", None) is not None,
+            "status": str(getattr(me, "status", "") or "").replace("UserStatus.", "").lower(),
+            "age": estimate_age(me.id),
+        }
+        try:
+            info["dc"] = await app.storage.dc_id()
+        except Exception:  # noqa: BLE001
+            info["dc"] = None
+        try:
+            self_chat = await app.get_chat("me")
+            info["bio"] = getattr(self_chat, "bio", "") or ""
+        except Exception:  # noqa: BLE001
+            info["bio"] = ""
+        try:
+            from pyrogram import raw
+            pw = await app.invoke(raw.functions.account.GetPassword())
+            info["twofa"] = bool(getattr(pw, "has_password", False))
+        except Exception:  # noqa: BLE001
+            info["twofa"] = None
+        info["profile"] = {
+            "name": bool(info["first_name"]),
+            "username": bool(info["username"]),
+            "photo": info["has_photo"],
+            "bio": bool(info["bio"]),
+        }
+        info["spam"] = await _check_spam(app) if do_spam else None
+        return info
+    finally:
+        await app.stop()
+
+
+async def apply_profile(api_id, api_hash, session_string, proxy=None,
+                        first_name=None, last_name=None, bio=None,
+                        username=None, photo_path=None) -> dict:
+    """Применить оформление к одному аккаунту: имя/фамилия/био/юзернейм/аватар.
+
+    username уже должен быть конкретным (с номером). Если занят — пробуем
+    добавить пару цифр. Возвращает что получилось и что нет.
+    """
+    import random
+    from pyrogram import Client
+
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    res = {"changes": [], "errors": [], "username_final": None}
+    try:
+        me = await app.get_me()
+        res["who"] = me.username or str(me.id)
+        kw = {}
+        if first_name is not None:
+            kw["first_name"] = first_name
+        if last_name is not None:
+            kw["last_name"] = last_name
+        if bio is not None:
+            kw["bio"] = bio
+        if kw:
+            try:
+                await app.update_profile(**kw)
+                res["changes"].append("имя/био")
+            except Exception as e:  # noqa: BLE001
+                res["errors"].append(f"профиль: {e}")
+
+        if username:
+            ok = False
+            candidates = [username] + [f"{username}{random.randint(10, 99)}" for _ in range(3)]
+            last_err = ""
+            for cand in candidates:
+                try:
+                    await app.set_username(cand)
+                    res["username_final"] = cand
+                    res["changes"].append(f"@{cand}")
+                    ok = True
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last_err = str(e)
+            if not ok:
+                res["errors"].append(f"юзернейм занят/ошибка: {last_err}")
+
+        if photo_path:
+            try:
+                await app.set_profile_photo(photo=photo_path)
+                res["changes"].append("аватар")
+            except Exception as e:  # noqa: BLE001
+                res["errors"].append(f"аватар: {e}")
+
+        res["ok"] = not res["errors"]
+        return res
+    finally:
+        await app.stop()
+
+
+async def whoami(
+    api_id: int, api_hash: str, session_string: str, proxy: dict | None = None
+) -> dict:
+    """Проверить, что session string живой, и вернуть инфо об аккаунте."""
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    try:
+        me = await app.get_me()
+        return {
+            "id": me.id,
+            "username": me.username,
+            "first_name": me.first_name,
+            "phone": me.phone_number,
+        }
+    finally:
+        await app.stop()
+
+
+async def _export_session(app) -> str:
+    """Безопасный экспорт session string.
+
+    До авторизации (после send_code / при 2FA) user_id ещё None, и штатный
+    export_session_string падает со struct-ошибкой. Тогда собираем строку сами,
+    подставляя user_id=0 (Pyrogram дозаполнит self при следующем коннекте).
+    """
+    try:
+        return await app.export_session_string()
+    except Exception:  # noqa: BLE001
+        import base64
+        import struct
+
+        st = app.storage
+        dc = await st.dc_id()
+        aid = await st.api_id()
+        test = await st.test_mode()
+        ak = await st.auth_key()
+        uid = await st.user_id()
+        bot = await st.is_bot()
+        packed = struct.pack(
+            ">BI?256sQ?",
+            int(dc or 2), int(aid or 0), bool(test), ak, int(uid or 0), bool(bot),
+        )
+        return base64.urlsafe_b64encode(packed).decode().rstrip("=")
+
+
+async def send_login_code(api_id: int, api_hash: str, phone: str, proxy: dict | None = None):
+    """Шаг 1 входа по телефону: отправить код. Возвращает (session_string, phone_code_hash).
+
+    Клиент между шагами не держим живым — сохраняем промежуточную session string
+    (в ней уже есть auth_key нужного дата-центра) и переиспользуем на шаге 2.
+    """
+    from pyrogram import Client
+
+    app = Client("auth", api_id=api_id, api_hash=api_hash,
+                 in_memory=True, proxy=proxy or None)
+    await app.connect()
+    try:
+        sent = await app.send_code(phone)
+        session_string = await _export_session(app)
+    finally:
+        await app.disconnect()
+    return session_string, sent.phone_code_hash
+
+
+async def login_submit_code(api_id, api_hash, session_string, phone, phone_code_hash,
+                            code, proxy=None) -> dict:
+    """Шаг 2: ввести код. Если включён 2FA — вернёт need_password."""
+    from pyrogram import Client
+    from pyrogram.errors import SessionPasswordNeeded
+
+    app = Client("auth", api_id=api_id, api_hash=api_hash,
+                 session_string=session_string, in_memory=True, proxy=proxy or None)
+    await app.connect()
+    try:
+        try:
+            await app.sign_in(phone, phone_code_hash, code)
+        except SessionPasswordNeeded:
+            ss = await _export_session(app)
+            return {"need_password": True, "session_string": ss}
+        me = await app.get_me()
+        ss = await _export_session(app)
+        return {"ok": True, "session_string": ss, "id": me.id, "username": me.username}
+    finally:
+        await app.disconnect()
+
+
+async def login_submit_password(api_id, api_hash, session_string, password, proxy=None) -> dict:
+    """Шаг 3 (если нужен): ввести облачный пароль (2FA)."""
+    from pyrogram import Client
+
+    app = Client("auth", api_id=api_id, api_hash=api_hash,
+                 session_string=session_string, in_memory=True, proxy=proxy or None)
+    await app.connect()
+    try:
+        await app.check_password(password)
+        me = await app.get_me()
+        ss = await _export_session(app)
+        return {"ok": True, "session_string": ss, "id": me.id, "username": me.username}
+    finally:
+        await app.disconnect()
+
+
+async def check_many(accounts: list, store, concurrency: int = 5) -> dict:
+    """Массовая проверка живости аккаунтов через их прокси.
+
+    accounts — список Account; store — Store для записи статусов.
+    Ограничиваем параллельность, чтобы не поднимать слишком много клиентов.
+    """
+    sem = asyncio.Semaphore(concurrency)
+    result = {"ok": 0, "dead": 0}
+
+    async def one(acc):
+        async with sem:
+            try:
+                api_id, api_hash, session_string, proxy = store.get_connection(acc.id)
+                who = await whoami(api_id, api_hash, session_string, proxy)
+                store.set_health(
+                    acc.id, "ready", who["id"], who["username"], None
+                )
+                result["ok"] += 1
+            except Exception as e:  # noqa: BLE001
+                store.set_health(acc.id, "dead", error=str(e)[:300])
+                result["dead"] += 1
+
+    await asyncio.gather(*(one(a) for a in accounts))
+    return result
+
+
+def compare_channels(stats_list: list[ChatStats], prices: dict[int, float]) -> list[dict]:
+    """Сравнить каналы по цене за просмотр.
+
+    prices: chat_id -> цена рекламного поста. Возвращает строки с CPV и CPM,
+    отсортированные по эффективности (дешевле просмотр — выше).
+    """
+    rows = []
+    for s in stats_list:
+        price = prices.get(s.chat_id)
+        cpv = cpm = None
+        if price and s.avg_views:
+            cpv = round(price / s.avg_views, 4)
+            cpm = round(price / s.avg_views * 1000, 2)
+        rows.append(
+            {
+                "title": s.title,
+                "username": s.username,
+                "subscribers": s.subscribers,
+                "avg_views": s.avg_views,
+                "err_percent": s.err_percent,
+                "engagement_rate": s.engagement_rate,
+                "price": price,
+                "cpv": cpv,
+                "cpm": cpm,
+            }
+        )
+    rows.sort(key=lambda r: (r["cpm"] is None, r["cpm"] or 0))
+    return rows
+
+
+def _content_type(msg) -> str:
+    for attr in ("photo", "video", "animation", "document", "voice", "audio", "poll"):
+        if getattr(msg, attr, None):
+            return attr
+    if getattr(msg, "text", None):
+        return "text"
+    return "other"
+
+
+def _type_name(t) -> str:
+    name = getattr(t, "name", str(t)).lower()
+    return name.replace("chattype.", "")

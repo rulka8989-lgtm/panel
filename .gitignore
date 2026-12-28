@@ -1,0 +1,9 @@
+data/
+panel.cfg
+*.log
+launcher-log.txt
+askpass.exe
+*.session
+__pycache__/
+*.pyc
+.venv/

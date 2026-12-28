@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Анализ — TG Dispatcher{% endblock %}
+{% block body %}
+
+<div class="card">
+  <h2>Анализ канала / группы</h2>
+  <form method="post" action="/analyze">
+    <label>Аккаунт (авто — панель сама возьмёт свободный живой)</label>
+    <select name="account_id" required>
+      <option value="auto">🔄 авто — распределить нагрузку</option>
+      {% for a in accounts %}
+      <option value="{{ a.id }}">{{ a.label }} {% if a.username %}(@{{ a.username }}){% endif %}{% if a.status!='ready' %} — {{ a.status }}{% endif %}</option>
+      {% endfor %}
+    </select>
+    <div class="row3">
+      <div><label>Канал/группа (@username, id или ссылка)</label><input name="chat" value="{{ chat or '' }}" required></div>
+      <div><label>Сколько постов смотреть</label><input name="limit" type="number" value="300"></div>
+      <div><label>Твой пояс (смещение от UTC)</label><input name="tz_offset_hours" type="number" value="-7"></div>
+    </div>
+    <button type="submit">Собрать статистику</button>
+  </form>
+</div>
+
+{% if stats %}
+<div class="card">
+  <h2>{{ stats.title }} {% if stats.username %}<span class="mut">@{{ stats.username }}</span>{% endif %}</h2>
+  <p class="mut">Тип: {{ stats.chat_type }} · проанализировано постов: {{ stats.analyzed_posts }}
+     {% if stats.period_days %}· за {{ stats.period_days }} дн.{% endif %}</p>
+
+  <div class="kpis">
+    <div class="kpi"><div class="v">{{ stats.subscribers or '—' }}</div><div class="l">подписчики</div></div>
+    <div class="kpi"><div class="v">{{ stats.avg_views or '—' }}</div><div class="l">средние просмотры</div></div>
+    <div class="kpi"><div class="v">{{ stats.err_percent or '—' }}%</div><div class="l">охват поста (views/subs)</div></div>
+    <div class="kpi"><div class="v">{{ stats.engagement_rate or '—' }}%</div><div class="l">вовлечённость</div></div>
+    <div class="kpi"><div class="v">{{ stats.posts_per_day or '—' }}</div><div class="l">постов в день</div></div>
+    <div class="kpi"><div class="v">{{ stats.median_views or '—' }}</div><div class="l">медиана просмотров</div></div>
+    <div class="kpi"><div class="v">{{ stats.avg_forwards or '—' }}</div><div class="l">репосты (сред.)</div></div>
+    <div class="kpi"><div class="v">{{ stats.avg_reactions or '—' }}</div><div class="l">реакции (сред.)</div></div>
+  </div>
+
+  {% if stats.top_hours_local %}
+  <p class="mut">Чаще всего публикуют (твоё время): {{ stats.top_hours_local|join(', ') }}</p>
+  {% endif %}
+
+  {% if stats.active_hours %}
+  <label>Активность по часам (UTC)</label>
+  <div class="bars">
+    {% for h in range(24) %}
+    <span style="height: {{ (stats.active_hours[h] or 0) * 2 + 2 }}px" title="{{ h }}:00 — {{ stats.active_hours[h] }}%"></span>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if stats.content_mix %}
+  <label>Типы контента</label>
+  <table>
+    {% for k, v in stats.content_mix.items() %}
+    <tr><td>{{ k }}</td><td>{{ v }}%</td></tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+
+  <form method="post" action="/deals/add" style="margin-top:14px">
+    <input type="hidden" name="channel" value="{{ '@' ~ stats.username if stats.username else stats.title }}">
+    <input type="hidden" name="subscribers" value="{{ stats.subscribers or '' }}">
+    <input type="hidden" name="avg_views" value="{{ stats.avg_views|round|int if stats.avg_views else '' }}">
+    <label>Цена поста (если уже знаешь) — добавить в трекер закупки</label>
+    <div class="row">
+      <input name="price" type="number" step="0.01" placeholder="напр. 5000">
+      <input name="note" placeholder="заметка (контакт админа и т.п.)">
+    </div>
+    <button class="ghost" type="submit">В трекер закупки →</button>
+  </form>
+</div>
+{% endif %}
+
+{% endblock %}

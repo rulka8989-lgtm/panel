@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Вход по телефону — TG Dispatcher{% endblock %}
+{% block body %}
+
+<div class="card">
+  <h2>Добавить аккаунт по номеру телефона</h2>
+
+  {% if stage == 'start' %}
+  <p class="mut">Введи данные приложения и номер — Telegram пришлёт код в приложение
+     на этот аккаунт. api_id/api_hash берутся на my.telegram.org (API development tools).</p>
+  <form method="post" action="/login/start">
+    <div class="row">
+      <div><label>Метка (необязательно)</label><input name="label" placeholder="напр. основной"></div>
+      <div><label>Группа (необязательно)</label><input name="group_label" placeholder="напр. реклама"></div>
+    </div>
+    {% if not api_saved %}
+    <div class="row">
+      <div><label>api_id</label><input name="api_id" type="number" required></div>
+      <div><label>api_hash</label><input name="api_hash" required></div>
+    </div>
+    {% else %}
+    <p class="mut">api_id/api_hash уже сохранены — подставятся автоматически.</p>
+    {% endif %}
+    <label>Номер телефона (в международном формате, напр. +79991234567)</label>
+    <input name="phone" placeholder="+7..." required>
+    <label>Прокси / VPN-выход (необязательно) — scheme://user:pass@host:port</label>
+    <input name="proxy" placeholder="socks5://host:port">
+    <button type="submit">Получить код</button>
+  </form>
+
+  {% elif stage == 'code' %}
+  <p class="mut">Код отправлен в Telegram на номер <b>{{ phone }}</b>. Введи его.
+     Если код пришёл внутрь приложения — впиши цифры (можно без пробелов).</p>
+  <form method="post" action="/login/code">
+    <input type="hidden" name="login_id" value="{{ login_id }}">
+    <label>Код из Telegram</label>
+    <input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+    <button type="submit">Войти</button>
+  </form>
+  <p class="mut" style="margin-top:10px"><a href="/login">← начать заново</a></p>
+
+  {% elif stage == 'password' %}
+  <p class="mut">У аккаунта <b>{{ phone }}</b> включён облачный пароль (2FA). Введи его.</p>
+  <form method="post" action="/login/password">
+    <input type="hidden" name="login_id" value="{{ login_id }}">
+    <label>Облачный пароль (2FA)</label>
+    <input name="password" type="password" required autofocus>
+    <button type="submit">Подтвердить</button>
+  </form>
+  <p class="mut" style="margin-top:10px"><a href="/login">← начать заново</a></p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <p class="mut">Другие способы добавить аккаунт — на <a href="/">странице аккаунтов</a>
+     (готовый session string или файл .session).</p>
+</div>
+
+{% endblock %}

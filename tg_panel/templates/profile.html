@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Оформление профилей — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Оформление профилей</h1>
+<p class="sub">Массово задать имя, юзернейм, аватар и био выбранным аккаунтам. Выбрано: {{ selected|length }}</p>
+
+{% if not selected %}
+<div class="card"><p class="mut">Нет выбранных аккаунтов. Вернись на <a href="/">страницу аккаунтов</a>, отметь нужные галочками и нажми «Оформить профиль».</p></div>
+{% else %}
+<form method="post" action="/profile/apply" enctype="multipart/form-data">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+
+  <div class="card">
+    <h2>Выбранные аккаунты ({{ selected|length }})</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      {% for a in selected %}<span class="pill new">{{ a.label }}{% if a.username %} · @{{ a.username }}{% endif %}</span>{% endfor %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Что проставить</h2>
+    <div class="row">
+      <div><label>Имя (пусто = не менять)</label><input name="first_name" placeholder="напр. Менеджер"></div>
+      <div><label>Фамилия</label><input name="last_name"></div>
+    </div>
+    <label>Био</label><input name="bio" placeholder="Связь: @prowg_bot">
+
+    <label>Юзернейм — шаблон (к нему добавится номер; должны быть уникальны)</label>
+    <div class="row3">
+      <div style="grid-column:span 2"><input name="username_base" placeholder="prowg_ (→ prowg_1, prowg_2…)"></div>
+      <div><input name="start_n" type="number" value="1" title="стартовый номер"></div>
+    </div>
+    <p class="mut" style="font-size:12px">Пусто = юзернеймы не трогаем. Если занят — панель добавит пару цифр и попробует снова.</p>
+
+    <label>Аватарки (можно несколько файлов)</label>
+    <input name="avatars" type="file" accept="image/*" multiple>
+    <label style="display:inline-flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="each_own" value="1" checked style="width:auto"> каждому своя аватарка (по кругу); иначе одна на всех</label>
+
+    <label>Пауза между аккаунтами, сек (чтобы не словить лимит Telegram)</label>
+    <input name="pause" type="number" value="4" style="width:120px">
+
+    <div><button type="submit" onclick="return confirm('Применить оформление к {{ selected|length }} аккаунтам?')">Применить к {{ selected|length }} аккаунтам</button></div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

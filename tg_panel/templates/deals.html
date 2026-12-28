@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Закупка рекламы — TG Dispatcher{% endblock %}
+{% block body %}
+
+<div class="card">
+  <h2>Добавить площадку</h2>
+  <form method="post" action="/deals/add">
+    <label>Канал</label>
+    <input name="channel" placeholder="@channel" required>
+    <div class="row3">
+      <div><label>Подписчики</label><input name="subscribers" type="number"></div>
+      <div><label>Средние просмотры</label><input name="avg_views" type="number"></div>
+      <div><label>Цена поста</label><input name="price" type="number" step="0.01"></div>
+    </div>
+    <label>Заметка (контакт админа, условия)</label>
+    <input name="note">
+    <button type="submit">Добавить</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Площадки ({{ deals|length }})</h2>
+  <p class="mut">CPM — цена за 1000 просмотров, CPV — за один просмотр. Чем меньше, тем выгоднее реклама.</p>
+  {% if deals %}
+  <table>
+    <tr><th>Канал</th><th>Подписч.</th><th>Просмотры</th><th>Цена</th><th>CPV</th><th>CPM</th><th>Статус</th><th></th></tr>
+    {% for d in deals %}
+    <tr>
+      <td>{{ d.channel }}</td>
+      <td>{{ d.subscribers or '—' }}</td>
+      <td>{{ d.avg_views or '—' }}</td>
+      <td>{{ d.price or '—' }}{% if d.price %} {{ d.currency }}{% endif %}</td>
+      <td>{% if d.price and d.avg_views %}{{ (d.price / d.avg_views)|round(4) }}{% else %}—{% endif %}</td>
+      <td>{% if d.price and d.avg_views %}{{ (d.price / d.avg_views * 1000)|round(2) }}{% else %}—{% endif %}</td>
+      <td>
+        <form method="post" action="/deals/status" style="margin:0">
+          <input type="hidden" name="deal_id" value="{{ d.id }}">
+          <select name="status" onchange="this.form.submit()">
+            {% for s in ['idea','написал','договор','оплачено','вышло','отказ'] %}
+            <option value="{{ s }}" {{ 'selected' if d.status==s }}>{{ s }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      </td>
+      <td>
+        <form method="post" action="/deals/delete" style="margin:0" onsubmit="return confirm('Удалить?')">
+          <input type="hidden" name="deal_id" value="{{ d.id }}">
+          <button class="danger" type="submit">✕</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}
+  <p class="mut">Пока пусто. Добавляй площадки вручную или кнопкой «В трекер закупки» со страницы анализа.</p>
+  {% endif %}
+</div>
+
+{% endblock %}
