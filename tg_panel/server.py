@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "23"
+PANEL_VERSION = "24"
 
 
 def get_api_saved():
@@ -185,12 +185,16 @@ def profile_apply():
 def account_detail(account_id: int):
     acc = store.get_account(account_id)
     conn = store.get_connection(account_id)
-    health, err = None, ""
+    health, err, curip = None, "", None
     if not acc or not conn:
         err = "Аккаунт не найден"
     else:
         api_id, api_hash, ss, proxy = conn
         do_spam = request.args.get("spam") == "1"
+        try:
+            curip = analytics.proxy_ip(proxy)
+        except Exception:  # noqa: BLE001
+            curip = None
         try:
             health = run_async(analytics.account_health(api_id, api_hash, ss, proxy, do_spam=do_spam))
             if health.get("username") is not None or health.get("id"):
@@ -198,7 +202,7 @@ def account_detail(account_id: int):
         except Exception as e:  # noqa: BLE001
             err = err_detail(e)
     return render_template("account.html", acc=acc, health=health, err=err,
-                           proxy=conn[3] if conn else None)
+                           proxy=conn[3] if conn else None, curip=curip)
 
 
 @app.route("/settings/bot", methods=["POST"])

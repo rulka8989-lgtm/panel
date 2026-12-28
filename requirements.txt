@@ -5,3 +5,4 @@
 # Официальный pyrogram на 3.14 падает при импорте (asyncio.get_event_loop).
 flask>=3.0
 kurigram>=2.1
+requests>=2.31

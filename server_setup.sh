@@ -4,7 +4,7 @@
 # даже на свежих Python (3.14) и голых VPS без gcc.
 set -e
 cd "$(dirname "$0")"
-echo ">> server_setup сборка 23 (git-деплой)"
+echo ">> server_setup сборка 24 (git-деплой, бэкап, IP прокси)"
 echo ">> Каталог: $(pwd)"
 mkdir -p data
 

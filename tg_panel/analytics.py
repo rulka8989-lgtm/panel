@@ -278,6 +278,38 @@ async def _check_spam(app) -> dict:
     return {"limited": None, "text": ""}
 
 
+def proxy_ip(proxy=None, timeout=12) -> dict:
+    """Текущий внешний IP через прокси (для ротационного — какой IP сейчас).
+
+    Делает запрос к ip-эхо-сервису через прокси. Без прокси — прямой выход сервера.
+    Возвращает {'ip':..., 'ms':..., 'error':...}.
+    """
+    import time
+    try:
+        import requests
+    except Exception:  # noqa: BLE001
+        return {"ip": None, "ms": None, "error": "нет модуля requests"}
+    proxies = None
+    if proxy:
+        auth = ""
+        if proxy.get("username"):
+            auth = f"{proxy['username']}:{proxy.get('password','')}@"
+        url = f"{proxy['scheme']}://{auth}{proxy['hostname']}:{proxy['port']}"
+        proxies = {"http": url, "https": url}
+    for svc in ("https://api.ipify.org?format=json", "https://ifconfig.me/all.json"):
+        try:
+            t = time.time()
+            r = requests.get(svc, proxies=proxies, timeout=timeout)
+            ms = int((time.time() - t) * 1000)
+            j = r.json()
+            ip = j.get("ip") or j.get("ip_addr")
+            if ip:
+                return {"ip": ip, "ms": ms, "error": None}
+        except Exception as e:  # noqa: BLE001
+            last = str(e)[:120]
+    return {"ip": None, "ms": None, "error": last if 'last' in dir() else "недоступно"}
+
+
 async def account_health(api_id, api_hash, session_string, proxy=None, do_spam=True) -> dict:
     """Полная карточка здоровья аккаунта: профиль, 2FA, premium, возраст≈, спам, прокси."""
     app = _client(api_id, api_hash, session_string, proxy)

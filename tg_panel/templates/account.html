@@ -49,7 +49,16 @@
   <div style="margin-top:12px">
     <div class="mut" style="font-size:12px;margin-bottom:4px">Прокси / выход</div>
     {% if proxy %}<div style="font-size:13px">{{ proxy.scheme }}://{{ proxy.hostname }}:{{ proxy.port }}</div>
-    {% else %}<div class="mut" style="font-size:13px">без прокси (прямое подключение с сервера)</div>{% endif %}
+    {% else %}<div class="mut" style="font-size:13px">без своего прокси (общий или прямой выход сервера)</div>{% endif %}
+    {% if curip %}
+      {% if curip.ip %}
+      <div style="margin-top:6px;font-size:14px">🌍 Текущий IP: <b style="font-family:Consolas,monospace">{{ curip.ip }}</b>
+        <span class="mut" style="font-size:12px">· {{ curip.ms }} мс</span></div>
+      <div class="mut" style="font-size:11px">у ротационного прокси IP может меняться при каждом запросе</div>
+      {% else %}
+      <div style="margin-top:6px;font-size:13px;color:#fca5a5">IP не определился: {{ curip.error }}</div>
+      {% endif %}
+    {% endif %}
   </div>
 
   <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">

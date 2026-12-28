@@ -10,6 +10,8 @@ api_id/api_hash берутся из общих настроек панели.
 
 from __future__ import annotations
 
+import asyncio
+
 from . import analytics
 from .store import Store
 
@@ -35,7 +37,31 @@ def _menu():
          InlineKeyboardButton("🔄 Проверить все", callback_data="check")],
         [InlineKeyboardButton("➕ Добавить аккаунт", callback_data="add")],
         [InlineKeyboardButton("📋 Список аккаунтов", callback_data="list")],
+        [InlineKeyboardButton("💾 Бэкап сейчас", callback_data="backup")],
     ])
+
+
+def make_backup() -> tuple:
+    """Выгрузить все аккаунты (session string + метаданные) в JSON-файл для восстановления."""
+    import json
+    import os
+    import tempfile
+    import time
+    data = []
+    for a in store.list_accounts():
+        conn = store.get_connection(a.id)
+        api_id = api_hash = ss = None
+        if conn:
+            api_id, api_hash, ss, _ = conn
+        data.append({
+            "label": a.label, "group": a.group_label, "username": a.username,
+            "tg_user_id": a.tg_user_id, "api_id": api_id, "api_hash": api_hash,
+            "session_string": ss, "proxy": a.proxy,
+        })
+    path = os.path.join(tempfile.gettempdir(), "accounts_backup_" + time.strftime("%Y%m%d_%H%M") + ".json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    return path, len(data)
 
 
 def main():
@@ -78,6 +104,16 @@ def main():
         _states.pop(m.from_user.id, None)
         await m.reply("Отменено.", reply_markup=_menu())
 
+    @app.on_message(filters.command("backup"))
+    async def cmd_backup(c, m):
+        if not allowed(m):
+            return
+        try:
+            path, n = make_backup()
+            await m.reply_document(path, caption=f"💾 Бэкап: {n} аккаунтов.")
+        except Exception as e:  # noqa: BLE001
+            await m.reply(f"Ошибка бэкапа: {e}")
+
     @app.on_callback_query()
     async def on_cb(c, q):
         if not allowed(q):
@@ -107,6 +143,13 @@ def main():
                          for x in a]
                 await q.message.reply("\n".join(lines[:50]))
             await q.answer()
+        elif data == "backup":
+            await q.answer("Делаю бэкап...")
+            try:
+                path, n = make_backup()
+                await q.message.reply_document(path, caption=f"💾 Бэкап: {n} аккаунтов. Храни в надёжном месте — внутри session string (полный доступ).")
+            except Exception as e:  # noqa: BLE001
+                await q.message.reply(f"Ошибка бэкапа: {e}")
         elif data == "add":
             _states[q.from_user.id] = {"step": "phone"}
             await q.message.reply("Пришли номер телефона в формате +7XXXXXXXXXX\n(или /cancel для отмены)")
@@ -151,8 +194,35 @@ def main():
             _states.pop(uid, None)
             await m.reply(f"Ошибка: {e}\nНачни заново через /start.")
 
-    print("[bot] запущен")
-    app.run()
+    async def backup_loop():
+        import datetime
+        while True:
+            try:
+                hour = int(store.get_setting("backup_hour") or 21)
+            except ValueError:
+                hour = 21
+            now = datetime.datetime.now()
+            target = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+            if target <= now:
+                target += datetime.timedelta(days=1)
+            await asyncio.sleep(max(60, (target - now).total_seconds()))
+            try:
+                owner = _owner()
+                if owner:
+                    path, n = make_backup()
+                    await app.send_document(owner, path, caption=f"🌙 Ежевечерний бэкап: {n} аккаунтов.")
+            except Exception as e:  # noqa: BLE001
+                print("[bot] backup error:", e)
+
+    async def runner():
+        from pyrogram import idle
+        await app.start()
+        app.loop.create_task(backup_loop())
+        print("[bot] запущен (ежевечерний бэкап включён)")
+        await idle()
+        await app.stop()
+
+    asyncio.run(runner())
 
 
 if __name__ == "__main__":
