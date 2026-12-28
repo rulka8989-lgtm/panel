@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "27"
+PANEL_VERSION = "28"
 
 
 def get_api_saved():
@@ -432,6 +432,38 @@ def _ids_from(val):
     return out
 
 
+def _to_int(val, default=None):
+    try:
+        return int(str(val).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _to_float(val, default=None):
+    if val is None:
+        return default
+    try:
+        return float(str(val).strip().replace(",", "."))
+    except (TypeError, ValueError):
+        return default
+
+
+def _make_ref_code(channel: str) -> str:
+    """Короткий трек-код для реф-ссылки t.me/бот?start=<code>. Только [a-z0-9_]."""
+    import re
+    import secrets
+    base = re.sub(r"[^a-z0-9_]", "", (channel or "ch").lstrip("@").lower())[:20] or "ch"
+    for _ in range(6):
+        code = f"{base}_{secrets.token_hex(2)}"
+        if not store.deal_by_ref(code):
+            return code
+    return f"{base}_{secrets.token_hex(4)}"
+
+
+def _sales_bot() -> str:
+    return (store.get_setting("sales_bot_username") or "prowg_bot").lstrip("@")
+
+
 @app.route("/accounts/check_selected", methods=["POST"])
 def accounts_check_selected():
     ids = _ids_from(request.form.get("ids", ""))
@@ -629,18 +661,33 @@ def analyze_form():
     return render_template("analyze.html", accounts=store.list_accounts(), stats=None)
 
 
+def _cpm_verdict(cpm):
+    """Грубая оценка выгодности CPM (цена за 1000 просмотров), ориентир по рынку TG."""
+    if cpm is None:
+        return None
+    if cpm <= 150:
+        return ("дёшево — брать", "ok")
+    if cpm <= 400:
+        return ("норма", "new")
+    if cpm <= 800:
+        return ("дороговато", "warn")
+    return ("дорого", "bad")
+
+
 @app.route("/analyze", methods=["POST"])
 def analyze_run():
     f = request.form
-    account_id = f["account_id"]; chat = f["chat"].strip()
-    limit = int(f.get("limit", 300)); tz = int(f.get("tz_offset_hours", 0))
+    account_id = f.get("account_id", "auto"); chat = (f.get("chat") or "").strip()
+    limit = max(10, min(2000, _to_int(f.get("limit"), 300) or 300))
+    tz = _to_int(f.get("tz_offset_hours"), 0) or 0
+    price = _to_float(f.get("price"))
 
     if account_id == "auto":
         acc = store.pick_account(); acc_id = acc.id if acc else None
     else:
-        acc_id = int(account_id)
+        acc_id = _to_int(account_id)
 
-    stats, err = None, ""
+    stats, err, buy = None, "", None
     conn = store.get_connection(acc_id) if acc_id else None
     if not conn:
         err = "Нет доступного живого аккаунта"
@@ -650,10 +697,17 @@ def analyze_run():
             s = run_async(analytics.analyze_chat(api_id, api_hash, ss, chat,
                                                  limit=limit, tz_offset_hours=tz, proxy=proxy))
             stats = s.to_dict(); store.mark_used(acc_id)
+            if price and stats.get("avg_views"):
+                cpv = round(price / stats["avg_views"], 4)
+                cpm = round(price / stats["avg_views"] * 1000, 2)
+                verdict, cls = _cpm_verdict(cpm)
+                buy = {"price": price, "cpv": cpv, "cpm": cpm,
+                       "verdict": verdict, "cls": cls}
         except Exception as e:  # noqa: BLE001
             err = str(e)
     return render_template("analyze.html", accounts=store.list_accounts(),
-                           stats=stats, err=err, chat=chat)
+                           stats=stats, err=err, chat=chat, buy=buy,
+                           price=price or "")
 
 
 @app.route("/dialogs/<int:account_id>")
@@ -672,36 +726,136 @@ def dialogs(account_id: int):
     return render_template("dialogs.html", rows=rows, err=err)
 
 
-# ---------- закупка рекламы ----------
+# ---------- закупка рекламы + монетизация (ROI) ----------
+def _deal_metrics(d):
+    """CPV, CPM, CPA (цена за подписчика), выручка, прибыль, ROI% для одной сделки."""
+    m = {"cpv": None, "cpm": None, "cpa": None, "profit": None, "roi": None}
+    if d.price and d.avg_views:
+        m["cpv"] = round(d.price / d.avg_views, 4)
+        m["cpm"] = round(d.price / d.avg_views * 1000, 2)
+    if d.price and d.signups:
+        m["cpa"] = round(d.price / d.signups, 2)
+    if d.price is not None:
+        m["profit"] = round((d.revenue or 0) - d.price, 2)
+        if d.price > 0:
+            m["roi"] = round(((d.revenue or 0) - d.price) / d.price * 100, 1)
+    return m
+
+
 @app.route("/deals")
 def deals():
-    return render_template("deals.html", deals=store.list_deals(),
-                           msg=request.args.get("msg", ""))
+    items = store.list_deals()
+    rows = []
+    spent = revenue = signups = 0.0
+    paid_spent = 0.0  # потрачено только по оплаченным/вышедшим
+    for d in items:
+        m = _deal_metrics(d)
+        rows.append({"d": d, "m": m})
+        signups += d.signups or 0
+        revenue += d.revenue or 0
+        if d.price:
+            spent += d.price
+            if d.status in ("оплачено", "вышло"):
+                paid_spent += d.price
+    net = revenue - paid_spent
+    roi_total = round(net / paid_spent * 100, 1) if paid_spent else None
+    cpa_total = round(paid_spent / signups, 2) if signups else None
+    # лучшая площадка по ROI среди тех, где есть и расход, и выручка
+    best = None
+    for r in rows:
+        d = r["d"]
+        if d.price and (d.revenue or 0) > 0:
+            roi = r["m"]["roi"]
+            if roi is not None and (best is None or roi > best["roi"]):
+                best = {"channel": d.channel, "roi": roi}
+    kpi = {
+        "spent": round(spent, 2), "paid_spent": round(paid_spent, 2),
+        "revenue": round(revenue, 2), "net": round(net, 2),
+        "signups": int(signups), "roi_total": roi_total,
+        "cpa_total": cpa_total, "best": best, "count": len(items),
+    }
+    return render_template("deals.html", active="deals", rows=rows, kpi=kpi,
+                           bot_username=_sales_bot(),
+                           msg=request.args.get("msg", ""),
+                           err=request.args.get("err", ""))
 
 
 @app.route("/deals/add", methods=["POST"])
 def deals_add():
     f = request.form
+    channel = (f.get("channel") or "").strip()
+    if not channel:
+        return redir("/deals", err="Укажи канал")
     store.add_deal(
-        channel=f["channel"].strip(),
-        subscribers=int(f["subscribers"]) if f.get("subscribers", "").strip() else None,
-        avg_views=int(f["avg_views"]) if f.get("avg_views", "").strip() else None,
-        price=float(f["price"]) if f.get("price", "").strip() else None,
-        note=f.get("note", "").strip(),
+        channel=channel,
+        subscribers=_to_int(f.get("subscribers")),
+        avg_views=_to_int(f.get("avg_views")),
+        price=_to_float(f.get("price")),
+        note=(f.get("note") or "").strip(),
+        ref_code=_make_ref_code(channel),
     )
-    return redir("/deals", msg="Добавлено")
+    return redir("/deals", msg="Площадка добавлена — у неё теперь своя реф-ссылка для подсчёта подписок")
 
 
 @app.route("/deals/status", methods=["POST"])
 def deals_status():
-    store.update_deal_status(int(request.form["deal_id"]), request.form["status"])
+    store.update_deal_status(_to_int(request.form.get("deal_id")), request.form.get("status", ""))
     return redir("/deals", msg="Статус обновлён")
+
+
+@app.route("/deals/update", methods=["POST"])
+def deals_update():
+    f = request.form
+    did = _to_int(f.get("deal_id"))
+    if not did:
+        return redir("/deals", err="Нет сделки")
+    fields = {}
+    if "price" in f:
+        fields["price"] = _to_float(f.get("price"))
+    if "signups" in f:
+        fields["signups"] = _to_int(f.get("signups"), 0) or 0
+    if "revenue" in f:
+        fields["revenue"] = _to_float(f.get("revenue"), 0) or 0
+    if "subscribers" in f:
+        fields["subscribers"] = _to_int(f.get("subscribers"))
+    if "avg_views" in f:
+        fields["avg_views"] = _to_int(f.get("avg_views"))
+    if (f.get("note") or "").strip():
+        fields["note"] = f.get("note").strip()
+    store.update_deal(did, **fields)
+    return redir("/deals", msg="Сохранено")
 
 
 @app.route("/deals/delete", methods=["POST"])
 def deals_delete():
-    store.delete_deal(int(request.form["deal_id"]))
+    store.delete_deal(_to_int(request.form.get("deal_id")))
     return redir("/deals", msg="Удалено")
+
+
+@app.route("/settings/sales_bot", methods=["POST"])
+def settings_sales_bot():
+    u = (request.form.get("sales_bot_username") or "").strip().lstrip("@")
+    store.set_setting("sales_bot_username", u or "prowg_bot")
+    return redir("/deals", msg="Бот продаж сохранён")
+
+
+@app.route("/api/signup")
+def api_signup():
+    """Засчитать подписку/оплату по реф-коду. Дёргается ботом продаж:
+    http://127.0.0.1:8000/api/signup?code=<ref>&n=1  (можно &revenue=299)
+    """
+    from flask import jsonify
+    code = (request.args.get("code") or "").strip()
+    n = _to_int(request.args.get("n"), 1) or 1
+    rev = _to_float(request.args.get("revenue"))
+    if not code:
+        return jsonify({"ok": False, "error": "нет code"}), 400
+    ok = store.inc_signup(code, n)
+    if ok and rev:
+        d = store.deal_by_ref(code)
+        if d:
+            store.update_deal(d.id, revenue=(d.revenue or 0) + rev * n)
+    return jsonify({"ok": ok})
 
 
 def main():

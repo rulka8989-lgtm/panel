@@ -17,6 +17,8 @@
       <div><label>Сколько постов смотреть</label><input name="limit" type="number" value="300"></div>
       <div><label>Твой пояс (смещение от UTC)</label><input name="tz_offset_hours" type="number" value="-7"></div>
     </div>
+    <label>Цена поста, ₽ (необязательно — посчитаю CPM и выгодно ли брать)</label>
+    <input name="price" type="number" step="0.01" value="{{ price or '' }}" placeholder="напр. 5000">
     <button type="submit">Собрать статистику</button>
   </form>
 </div>
@@ -37,6 +39,14 @@
     <div class="kpi"><div class="v">{{ stats.avg_forwards or '—' }}</div><div class="l">репосты (сред.)</div></div>
     <div class="kpi"><div class="v">{{ stats.avg_reactions or '—' }}</div><div class="l">реакции (сред.)</div></div>
   </div>
+
+  {% if buy %}
+  <div class="kpis">
+    <div class="kpi"><div class="v">{{ buy.cpm }} ₽</div><div class="l">CPM (за 1000 просмотров)</div></div>
+    <div class="kpi"><div class="v">{{ buy.cpv }} ₽</div><div class="l">CPV (за просмотр)</div></div>
+    <div class="kpi"><div class="v"><span class="pill {{ buy.cls }}">{{ buy.verdict }}</span></div><div class="l">вердикт по цене {{ buy.price }} ₽</div></div>
+  </div>
+  {% endif %}
 
   {% if stats.top_hours_local %}
   <p class="mut">Чаще всего публикуют (твоё время): {{ stats.top_hours_local|join(', ') }}</p>

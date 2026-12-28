@@ -45,6 +45,10 @@ class AdDeal:
     status: str
     note: str
     created_at: float
+    ref_code: str | None = None
+    signups: int = 0
+    revenue: float = 0.0
+    placed_at: float | None = None
 
 
 # Колонки, которые могли появиться позже — для мягкой миграции старой БД.
@@ -55,7 +59,13 @@ _MIGRATIONS = {
         "last_checked": "REAL",
         "last_error": "TEXT",
         "last_used": "REAL",
-    }
+    },
+    "ad_deals": {
+        "ref_code": "TEXT",
+        "signups": "INTEGER NOT NULL DEFAULT 0",
+        "revenue": "REAL NOT NULL DEFAULT 0",
+        "placed_at": "REAL",
+    },
 }
 
 
@@ -309,37 +319,77 @@ class Store:
         currency: str = "RUB",
         status: str = "idea",
         note: str = "",
+        ref_code: str | None = None,
     ) -> int:
         with self._conn() as c:
             cur = c.execute(
                 """
                 INSERT INTO ad_deals
                     (channel, subscribers, avg_views, price, currency,
-                     status, note, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                     status, note, created_at, ref_code, signups, revenue)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)
                 """,
                 (channel, subscribers, avg_views, price, currency,
-                 status, note, time.time()),
+                 status, note, time.time(), ref_code),
             )
             return int(cur.lastrowid)
+
+    def _row_to_deal(self, r) -> AdDeal:
+        keys = r.keys()
+        return AdDeal(
+            id=r["id"], channel=r["channel"], subscribers=r["subscribers"],
+            avg_views=r["avg_views"], price=r["price"], currency=r["currency"],
+            status=r["status"], note=r["note"], created_at=r["created_at"],
+            ref_code=(r["ref_code"] if "ref_code" in keys else None),
+            signups=(r["signups"] if "signups" in keys and r["signups"] is not None else 0),
+            revenue=(r["revenue"] if "revenue" in keys and r["revenue"] is not None else 0.0),
+            placed_at=(r["placed_at"] if "placed_at" in keys else None),
+        )
 
     def list_deals(self) -> list[AdDeal]:
         with self._conn() as c:
             rows = c.execute(
                 "SELECT * FROM ad_deals ORDER BY created_at DESC"
             ).fetchall()
-        return [
-            AdDeal(
-                id=r["id"], channel=r["channel"], subscribers=r["subscribers"],
-                avg_views=r["avg_views"], price=r["price"], currency=r["currency"],
-                status=r["status"], note=r["note"], created_at=r["created_at"],
-            )
-            for r in rows
-        ]
+        return [self._row_to_deal(r) for r in rows]
+
+    def get_deal(self, deal_id: int) -> AdDeal | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM ad_deals WHERE id=?", (deal_id,)).fetchone()
+        return self._row_to_deal(r) if r else None
+
+    def deal_by_ref(self, ref_code: str) -> AdDeal | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM ad_deals WHERE ref_code=?", (ref_code,)).fetchone()
+        return self._row_to_deal(r) if r else None
 
     def update_deal_status(self, deal_id: int, status: str) -> None:
         with self._conn() as c:
-            c.execute("UPDATE ad_deals SET status=? WHERE id=?", (status, deal_id))
+            if status in ("оплачено", "вышло"):
+                c.execute(
+                    "UPDATE ad_deals SET status=?, placed_at=COALESCE(placed_at,?) WHERE id=?",
+                    (status, time.time(), deal_id))
+            else:
+                c.execute("UPDATE ad_deals SET status=? WHERE id=?", (status, deal_id))
+
+    _DEAL_FIELDS = {"channel", "subscribers", "avg_views", "price", "currency",
+                    "status", "note", "ref_code", "signups", "revenue"}
+
+    def update_deal(self, deal_id: int, **fields) -> None:
+        fields = {k: v for k, v in fields.items() if k in self._DEAL_FIELDS}
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        with self._conn() as c:
+            c.execute(f"UPDATE ad_deals SET {cols} WHERE id=?",
+                      (*fields.values(), deal_id))
+
+    def inc_signup(self, ref_code: str, n: int = 1) -> bool:
+        with self._conn() as c:
+            cur = c.execute(
+                "UPDATE ad_deals SET signups = COALESCE(signups,0)+? WHERE ref_code=?",
+                (n, ref_code))
+            return cur.rowcount > 0
 
     def delete_deal(self, deal_id: int) -> None:
         with self._conn() as c:

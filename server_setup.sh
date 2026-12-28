@@ -4,7 +4,7 @@
 # даже на свежих Python (3.14) и голых VPS без gcc.
 set -e
 cd "$(dirname "$0")"
-echo ">> server_setup сборка 27 (стоп-кнопка задач, постоянный возврат на статус)"
+echo ">> server_setup сборка 28 (монетизация: ROI закупок, реф-ссылки, CPM в анализе)"
 echo ">> Каталог: $(pwd)"
 mkdir -p data
 

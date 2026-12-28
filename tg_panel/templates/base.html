@@ -69,6 +69,12 @@
     details.add>summary::-webkit-details-marker{display:none}
     code{background:#0d1117;padding:2px 6px;border-radius:6px;border:1px solid var(--line2)}
     .modebar{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
+    .bars{display:flex;align-items:flex-end;gap:3px;height:60px;margin:8px 0 4px;padding:6px 0}
+    .bars span{flex:1;min-width:3px;background:linear-gradient(180deg,var(--acc2),var(--acc));border-radius:3px 3px 0 0;opacity:.85}
+    .reflink{display:inline-flex;align-items:center;gap:6px;max-width:260px}
+    .reflink code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+    .inlineedit{display:inline-flex;gap:4px;align-items:center;margin:0}
+    .inlineedit input{width:88px;padding:5px 8px;font-size:12px}
     @media(max-width:760px){.side{display:none}.main{padding:16px}.row,.row3{grid-template-columns:1fr}}
   </style>
   {% block head %}{% endblock %}
@@ -82,7 +88,7 @@
       <a href="/profile" class="{{ 'on' if active=='profile' else '' }}">🎨 Оформление</a>
       <a href="/usernames" class="{{ 'on' if active=='usernames' else '' }}">🏷 Юзернеймы</a>
       <a href="/analyze" class="{{ 'on' if active=='analyze' else '' }}">📈 Анализ</a>
-      <a href="/deals" class="{{ 'on' if active=='deals' else '' }}">📣 Закупка рекламы</a>
+      <a href="/deals" class="{{ 'on' if active=='deals' else '' }}">💰 Закупка / ROI</a>
       <a href="/export.csv">⬇ Экспорт CSV</a>
     </nav>
     <div class="mut" style="position:absolute;bottom:14px;left:14px;font-size:11px">панель v{{ panel_version }} · Pro</div>
