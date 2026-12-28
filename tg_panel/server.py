@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "24"
+PANEL_VERSION = "25"
 
 
 def get_api_saved():
@@ -179,6 +179,64 @@ def profile_apply():
     ok = sum(1 for _, r in results if r.get("ok"))
     errs = sum(len(r.get("errors", [])) for _, r in results)
     return redir("/", msg=f"Оформление: успешно {ok} из {len(results)} (ошибок полей: {errs})")
+
+
+@app.route("/usernames", methods=["GET"])
+def usernames_form():
+    ids = _ids_from(request.args.get("ids", ""))
+    allacc = store.list_accounts()
+    selected = [a for a in allacc if a.id in ids] if ids else allacc
+    return render_template("usernames.html", active="usernames", selected=selected,
+                           sel_ids=",".join(str(a.id) for a in selected))
+
+
+@app.route("/usernames/apply", methods=["POST"])
+def usernames_apply():
+    import time
+    f = request.form
+    ids = _ids_from(f.get("ids", ""))
+    accounts = [a for a in store.list_accounts() if a.id in ids]
+    if not accounts:
+        return redir("/usernames", err="Не выбраны аккаунты")
+    pool = analytics.normalize_usernames(f.get("usernames", ""))
+    if not pool:
+        return redir("/usernames", err="Список юзернеймов пуст или все невалидны (5-32 симв., латиница/цифры/_)")
+    try:
+        check_delay = max(1.0, float(f.get("check_delay") or 3))
+    except ValueError:
+        check_delay = 3.0
+    try:
+        acc_pause = max(0.0, float(f.get("acc_pause") or 6))
+    except ValueError:
+        acc_pause = 6.0
+
+    claimed = []
+    for i, a in enumerate(accounts):
+        if not pool:
+            break
+        conn = store.get_connection(a.id)
+        if not conn:
+            continue
+        api_id, api_hash, ss, proxy = conn
+        try:
+            r = run_async(analytics.claim_username(api_id, api_hash, ss, proxy,
+                                                   candidates=list(pool), check_delay=check_delay))
+        except Exception as e:  # noqa: BLE001
+            r = {"claimed": None, "taken": [], "error": str(e)[:120]}
+        for t in r.get("taken", []):
+            if t in pool:
+                pool.remove(t)
+        if r.get("claimed"):
+            if r["claimed"] in pool:
+                pool.remove(r["claimed"])
+            store.set_health(a.id, "ready", a.tg_user_id, r["claimed"])
+            claimed.append(f"{a.label} → @{r['claimed']}")
+        if i < len(accounts) - 1 and pool and acc_pause:
+            time.sleep(acc_pause)
+
+    if claimed:
+        return redir("/", msg="Заняли юзернеймы: " + "; ".join(claimed) + f". Осталось в списке свободных кандидатов: {len(pool)}")
+    return redir("/usernames", err="Ни один юзернейм не удалось занять (все заняты или ошибки). Осталось кандидатов: " + str(len(pool)))
 
 
 @app.route("/account/<int:account_id>")

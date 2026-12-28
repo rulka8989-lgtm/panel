@@ -355,6 +355,67 @@ async def account_health(api_id, api_hash, session_string, proxy=None, do_spam=T
         await app.stop()
 
 
+async def claim_username(api_id, api_hash, session_string, proxy=None,
+                         candidates=None, check_delay=3.0) -> dict:
+    """Перебрать список юзернеймов, занять первый свободный. С задержками.
+
+    Возвращает {claimed, taken[], checked, tried[], error}.
+    taken — подтверждённо занятые (их можно убрать из общего пула).
+    """
+    from pyrogram import Client, raw
+
+    candidates = candidates or []
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    res = {"claimed": None, "taken": [], "checked": 0, "tried": [], "error": None}
+    try:
+        for cand in candidates:
+            res["checked"] += 1
+            try:
+                ok = await app.invoke(raw.functions.account.CheckUsername(username=cand))
+            except Exception as e:  # noqa: BLE001
+                res["tried"].append([cand, "ошибка проверки: " + str(e)[:80]])
+                await asyncio.sleep(check_delay)
+                continue
+            if ok:
+                try:
+                    await app.set_username(cand)
+                    res["claimed"] = cand
+                    res["tried"].append([cand, "занят нами ✓"])
+                    return res
+                except Exception as e:  # noqa: BLE001
+                    res["tried"].append([cand, "не удалось занять: " + str(e)[:80]])
+            else:
+                res["taken"].append(cand)
+                res["tried"].append([cand, "уже занят"])
+            await asyncio.sleep(check_delay)
+        return res
+    except Exception as e:  # noqa: BLE001
+        res["error"] = str(e)[:150]
+        return res
+    finally:
+        await app.stop()
+
+
+def normalize_usernames(text: str) -> list:
+    """Разобрать список юзернеймов из текста, нормализовать и отфильтровать невалидные."""
+    import re
+    out = []
+    seen = set()
+    for raw_u in re.split(r"[\s,;\n]+", text or ""):
+        u = raw_u.strip().lstrip("@")
+        if not u:
+            continue
+        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}", u):
+            continue
+        low = u.lower()
+        if low in seen:
+            continue
+        seen.add(low)
+        out.append(u)
+    return out
+
+
 async def apply_profile(api_id, api_hash, session_string, proxy=None,
                         first_name=None, last_name=None, bio=None,
                         username=None, photo_path=None) -> dict:

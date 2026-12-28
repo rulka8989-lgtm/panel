@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Юзернеймы — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Охота за юзернеймами</h1>
+<p class="sub">Даёшь список желаемых юзернеймов — аккаунты по очереди проверяют и занимают свободные. С задержками, чтобы не навредить. Выбрано: {{ selected|length }}</p>
+
+{% if not selected %}
+<div class="card"><p class="mut">Нет выбранных аккаунтов. На <a href="/">странице аккаунтов</a> отметь нужные галочками и нажми «Занять юзернеймы», или открой этот раздел и выбери там.</p></div>
+{% else %}
+<form method="post" action="/usernames/apply">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+
+  <div class="card">
+    <h2>Аккаунты, которые будут занимать ({{ selected|length }})</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      {% for a in selected %}<span class="pill new">{{ a.label }}{% if a.username %} · @{{ a.username }}{% endif %}</span>{% endfor %}
+    </div>
+    <p class="mut" style="font-size:12px;margin-top:8px">Каждый аккаунт займёт <b>один</b> первый свободный юзернейм из списка; занятый кандидат убирается, чтобы следующий аккаунт его не трогал.</p>
+  </div>
+
+  <div class="card">
+    <h2>Список желаемых юзернеймов</h2>
+    <label>По одному в строке (или через запятую/пробел). Можно с @ или без. Валидны: 5–32 символа, латиница/цифры/подчёркивание, начинается с буквы.</label>
+    <textarea name="usernames" style="min-height:160px" placeholder="prowg_shop&#10;vpn_fast&#10;best_proxy_1&#10;..." required></textarea>
+
+    <div class="row">
+      <div><label>Пауза между проверками, сек</label><input name="check_delay" type="number" step="0.5" value="3"></div>
+      <div><label>Пауза между аккаунтами, сек</label><input name="acc_pause" type="number" step="1" value="6"></div>
+    </div>
+    <p class="mut" style="font-size:12px">Чем больше паузы — тем безопаснее для аккаунтов (Telegram не любит частые проверки/смены юзернейма).</p>
+
+    <div><button type="submit" onclick="return confirm('Запустить занятие юзернеймов {{ selected|length }} аккаунтами? Это может занять время из-за задержек.')">Начать занимать</button></div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

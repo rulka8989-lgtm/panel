@@ -115,6 +115,7 @@
     <span><b id="selcount">0</b> выбрано</span>
     <button class="ghost btn sm" type="button" onclick="bulkCheck()">Проверить выбранные</button>
     <button class="ghost btn sm" type="button" onclick="bulkProfile()">Оформить профиль</button>
+    <button class="ghost btn sm" type="button" onclick="bulkUsernames()">Занять юзернеймы</button>
     <button class="ghost btn sm" type="button" onclick="bulkExport()">Экспорт выбранных</button>
     <button class="ghost btn sm" type="button" onclick="clearSel()">Снять выбор</button>
   </div>
@@ -186,6 +187,7 @@ function clearSel(){document.querySelectorAll('.selrow,#selall').forEach(functio
 function bulkSubmit(action){var ids=selectedIds();if(!ids.length)return;var f=document.getElementById('bulkform');f.action=action;document.getElementById('bulkids').value=ids.join(',');f.submit();}
 function bulkCheck(){bulkSubmit('/accounts/check_selected');}
 function bulkProfile(){var ids=selectedIds();if(!ids.length)return;location.href='/profile?ids='+ids.join(',');}
+function bulkUsernames(){var ids=selectedIds();if(!ids.length)return;location.href='/usernames?ids='+ids.join(',');}
 function bulkExport(){var ids=selectedIds();if(!ids.length)return;location.href='/export.csv?ids='+ids.join(',');}
 (function(){
   var el=document.getElementById('donut'); if(!el||!window.Chart)return;
