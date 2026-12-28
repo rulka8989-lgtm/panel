@@ -155,7 +155,7 @@ function Ssh-Step($name,$remote,$fatal,$setEnv){ return @{ Name=$name; Remote=$r
 
 function Git-DeployCmd {
   $dir=$script:cfg.REMOTE_DIR; $url=Repo-CloneUrl
-  return "command -v git >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y git >/dev/null 2>&1; }; if [ -d $dir/.git ]; then echo pull; git -C $dir fetch -q origin && git -C $dir reset --hard -q origin/HEAD; else echo clone; rm -rf $dir; git clone --depth 1 $url $dir; fi"
+  return "command -v git >/dev/null 2>&1 || { apt-get update -y >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y git >/dev/null 2>&1; }; if [ -d $dir/.git ]; then echo pull; git -C $dir fetch -q origin main && git -C $dir reset --hard -q origin/main; else echo clone; rm -rf $dir; git clone --depth 1 $url $dir; fi"
 }
 
 function Start-Tunnel {
