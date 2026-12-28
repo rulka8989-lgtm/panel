@@ -24,6 +24,7 @@ def new_job(title: str, total: int = 0) -> str:
             "id": jid, "title": title, "status": "running",
             "progress": 0, "total": total, "log": [],
             "result": None, "error": None, "done": False,
+            "cancelled": False,
             "started": time.time(), "updated": time.time(),
         }
     # лёгкая чистка старых задач
@@ -68,6 +69,22 @@ def finish(jid: str, result=None, error: str = None):
             j["result"] = result
             j["error"] = error
             j["updated"] = time.time()
+
+
+def cancel(jid: str):
+    with _lock:
+        j = _jobs.get(jid)
+        if j and not j["done"]:
+            j["cancelled"] = True
+            j["log"].append(time.strftime("%H:%M:%S") +
+                            "  ⛔ запрос на остановку — завершаю после текущего аккаунта…")
+            j["updated"] = time.time()
+
+
+def is_cancelled(jid: str) -> bool:
+    with _lock:
+        j = _jobs.get(jid)
+        return bool(j and j.get("cancelled"))
 
 
 def get(jid: str):

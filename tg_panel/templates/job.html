@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% block title %}Выполняется — TG Dispatcher{% endblock %}
 {% block body %}
+<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+  <a href="/" class="btn ghost sm">← К аккаунтам (статус)</a>
+  <button id="stopbtn" class="btn sm" type="button"
+          style="background:#7f1d1d;border-color:#991b1b" onclick="stopJob()">⛔ Остановить</button>
+  <span class="mut" style="font-size:12px">можно уйти на «Статус» — задача продолжит работать в фоне</span>
+</div>
+
 <h1 id="jtitle">{{ job.title if job else 'Задача' }}</h1>
 <p class="sub" id="jstatus">запускаю…</p>
 
@@ -8,12 +15,12 @@
   <div style="height:10px;background:#0d1117;border-radius:999px;overflow:hidden;margin-bottom:6px">
     <div id="bar" style="height:100%;width:0%;background:linear-gradient(90deg,#6366f1,#818cf8);transition:width .3s"></div>
   </div>
-  <div class="mut" style="font-size:12px"><span id="pcount">0</span> из <span id="ptotal">0</span></div>
+  <div class="mut" style="font-size:12px">аккаунт <span id="pcount">0</span> из <span id="ptotal">0</span></div>
 
   <div id="jlog" style="margin-top:14px;background:#0d1117;border:1px solid #1f2630;border-radius:10px;padding:12px;font-family:Consolas,monospace;font-size:12px;height:360px;overflow:auto;white-space:pre-wrap;color:#cbd5e1"></div>
 
   <div id="jdone" style="display:none;margin-top:14px">
-    <a href="/" class="btn">← К аккаунтам</a>
+    <a href="/" class="btn">← Готово, к аккаунтам</a>
   </div>
 </div>
 
@@ -35,8 +42,19 @@ function render(j){
   var atBottom = log.scrollHeight-log.scrollTop-log.clientHeight < 40;
   log.textContent=(j.log||[]).join('\n');
   if(atBottom) log.scrollTop=log.scrollHeight;
-  if(j.done){ document.getElementById('jdone').style.display='block'; }
+  var stop=document.getElementById('stopbtn');
+  if(j.done){
+    document.getElementById('jdone').style.display='block';
+    stop.style.display='none';
+  } else if(j.cancelled){
+    stop.textContent='останавливаю…'; stop.disabled=true; stop.style.opacity=.6;
+  }
   return j.done;
+}
+function stopJob(){
+  var stop=document.getElementById('stopbtn');
+  stop.textContent='останавливаю…'; stop.disabled=true; stop.style.opacity=.6;
+  fetch('/job/'+JID+'/cancel',{method:'POST'});
 }
 function poll(){
   fetch('/job/'+JID).then(function(r){return r.json()}).then(function(j){

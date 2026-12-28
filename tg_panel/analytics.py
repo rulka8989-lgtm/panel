@@ -588,7 +588,8 @@ async def login_submit_password(api_id, api_hash, session_string, password, prox
         await app.disconnect()
 
 
-async def check_many(accounts: list, store, concurrency: int = 5, progress_cb=None) -> dict:
+async def check_many(accounts: list, store, concurrency: int = 5, progress_cb=None,
+                     cancel_cb=None) -> dict:
     """Массовая проверка живости аккаунтов через их прокси.
 
     accounts — список Account; store — Store для записи статусов.
@@ -601,6 +602,8 @@ async def check_many(accounts: list, store, concurrency: int = 5, progress_cb=No
 
     async def one(acc):
         async with sem:
+            if cancel_cb and cancel_cb():
+                return
             try:
                 api_id, api_hash, session_string, proxy = store.get_connection(acc.id)
                 who = await whoami(api_id, api_hash, session_string, proxy)

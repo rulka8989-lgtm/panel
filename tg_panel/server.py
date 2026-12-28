@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "26"
+PANEL_VERSION = "27"
 
 
 def get_api_saved():
@@ -157,6 +157,9 @@ def profile_apply():
         ok = 0
         n = start_n
         for i, a in enumerate(accounts):
+            if jobs.is_cancelled(jid):
+                jobs.log(jid, f"⛔ Остановлено. Успели оформить: {ok} из {len(accounts)}")
+                break
             conn = store.get_connection(a.id)
             if not conn:
                 continue
@@ -227,6 +230,9 @@ def usernames_apply():
         jobs.log(jid, f"Список: {len(local_pool)} юзернеймов. Аккаунтов: {len(accounts)}.")
         claimed = []
         for i, a in enumerate(accounts):
+            if jobs.is_cancelled(jid):
+                jobs.log(jid, "⛔ Остановлено. Занято до остановки: " + (", ".join(claimed) or "ничего"))
+                break
             if not local_pool:
                 jobs.log(jid, "Свободных кандидатов не осталось — стоп.")
                 break
@@ -410,6 +416,13 @@ def job_view(jid):
     return render_template("job.html", job=j, jid=jid)
 
 
+@app.route("/job/<jid>/cancel", methods=["POST"])
+def job_cancel(jid):
+    from flask import jsonify
+    jobs.cancel(jid)
+    return jsonify({"ok": True})
+
+
 def _ids_from(val):
     out = []
     for p in (val or "").split(","):
@@ -436,7 +449,11 @@ def _start_check_job(accounts):
         def cb(n, total, msg):
             jobs.set_progress(jid, n, total)
             jobs.log(jid, msg)
-        res = asyncio.run(analytics.check_many(accounts, store, progress_cb=cb))
+        res = asyncio.run(analytics.check_many(
+            accounts, store, progress_cb=cb,
+            cancel_cb=lambda: jobs.is_cancelled(jid)))
+        if jobs.is_cancelled(jid):
+            jobs.log(jid, "⛔ Остановлено пользователем")
         jobs.log(jid, f"Готово: живых {res['ok']}, мёртвых {res['dead']}")
         jobs.finish(jid, result=res)
     jid = jobs.run_bg("Проверка аккаунтов", task, len(accounts))
