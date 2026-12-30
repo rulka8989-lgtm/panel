@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "28"
+PANEL_VERSION = "29"
 
 
 def get_api_saved():
@@ -215,60 +215,52 @@ def usernames_apply():
     pool = analytics.normalize_usernames(f.get("usernames", ""))
     if not pool:
         return redir("/usernames", err="Список юзернеймов пуст или все невалидны (5-32 симв., латиница/цифры/_)")
-    try:
-        check_delay = max(1.0, float(f.get("check_delay") or 3))
-    except ValueError:
-        check_delay = 3.0
-    try:
-        acc_pause = max(0.0, float(f.get("acc_pause") or 6))
-    except ValueError:
-        acc_pause = 6.0
+    check_delay = max(1.0, _to_float(f.get("check_delay"), 3.0) or 3.0)
+    concurrency = max(1, min(len(accounts), _to_int(f.get("concurrency"), 8) or 8))
+
+    # заранее резолвим подключения (в потоке работаем с готовыми данными)
+    workers = []
+    for a in accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            workers.append({"id": a.id, "label": a.label, "tg": a.tg_user_id,
+                            "api_id": conn[0], "api_hash": conn[1],
+                            "ss": conn[2], "proxy": conn[3]})
 
     def task(jid):
-        local_pool = list(pool)
-        jobs.set_progress(jid, 0, len(accounts))
-        jobs.log(jid, f"Список: {len(local_pool)} юзернеймов. Аккаунтов: {len(accounts)}.")
-        claimed = []
-        for i, a in enumerate(accounts):
-            if jobs.is_cancelled(jid):
-                jobs.log(jid, "⛔ Остановлено. Занято до остановки: " + (", ".join(claimed) or "ничего"))
-                break
-            if not local_pool:
-                jobs.log(jid, "Свободных кандидатов не осталось — стоп.")
-                break
-            jobs.log(jid, f"▶ {a.label}: ищу свободный из {len(local_pool)}...")
-            conn = store.get_connection(a.id)
-            if not conn:
-                continue
-            api_id, api_hash, ss, proxy = conn
+        jobs.set_progress(jid, 0, len(workers))
+        jobs.log(jid, f"Список: {len(pool)} ников. Аккаунтов: {len(workers)}. "
+                      f"Одновременно работают: {concurrency}. Пауза проверки: {check_delay:g}с.")
+        jobs.log(jid, "Все аккаунты параллельно тянут ники из общего списка — кто первый проверил свободный, тот и занял.")
+        done = {"n": 0}
+        by_id = {w["id"]: w for w in workers}
 
-            def cb(u, st, _lbl=a.label):
-                jobs.log(jid, f"   {_lbl}: @{u} — {st}")
-            try:
-                r = asyncio.run(analytics.claim_username(
-                    api_id, api_hash, ss, proxy,
-                    candidates=list(local_pool), check_delay=check_delay, progress_cb=cb))
-            except Exception as e:  # noqa: BLE001
-                r = {"claimed": None, "taken": [], "error": str(e)[:120]}
-                jobs.log(jid, f"   {a.label}: ошибка — {e}")
-            for t in r.get("taken", []):
-                if t in local_pool:
-                    local_pool.remove(t)
-            if r.get("claimed"):
-                if r["claimed"] in local_pool:
-                    local_pool.remove(r["claimed"])
-                store.set_health(a.id, "ready", a.tg_user_id, r["claimed"])
-                claimed.append(f"{a.label} → @{r['claimed']}")
-                jobs.log(jid, f"✓ {a.label} занял @{r['claimed']}")
-            else:
-                jobs.log(jid, f"✗ {a.label}: ничего свободного не нашёл")
-            jobs.set_progress(jid, i + 1, len(accounts))
-            if i < len(accounts) - 1 and local_pool and acc_pause:
-                jobs.log(jid, f"   пауза {acc_pause:g} сек...")
-                time.sleep(acc_pause)
-        jobs.finish(jid, result={"claimed": claimed, "left": len(local_pool)})
+        def log_cb(msg):
+            jobs.log(jid, msg)
 
-    jid = jobs.run_bg("Занятие юзернеймов", task, len(accounts))
+        def claimed_cb(acc_id, username):
+            w = by_id.get(acc_id)
+            store.set_health(acc_id, "ready", w["tg"] if w else None, username)
+
+        def done_cb():
+            done["n"] += 1
+            jobs.set_progress(jid, done["n"], len(workers))
+
+        try:
+            res = asyncio.run(analytics.claim_usernames_parallel(
+                workers, pool, check_delay=check_delay, concurrency=concurrency,
+                log_cb=log_cb, claimed_cb=claimed_cb, done_cb=done_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"claimed": [], "left": len(pool)}
+        got = res.get("claimed", [])
+        if jobs.is_cancelled(jid):
+            jobs.log(jid, "⛔ Остановлено.")
+        jobs.log(jid, f"Итог: занято {len(got)} ников, осталось свободных кандидатов: {res.get('left', 0)}")
+        jobs.finish(jid, result={"claimed": [f"{l} → @{u}" for l, u in got], "left": res.get("left", 0)})
+
+    jid = jobs.run_bg("Занятие юзернеймов (параллельно)", task, len(workers))
     return redirect(f"/job/{jid}/view")
 
 

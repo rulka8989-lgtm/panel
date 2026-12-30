@@ -407,6 +407,111 @@ async def claim_username(api_id, api_hash, session_string, proxy=None,
         await app.stop()
 
 
+async def claim_usernames_parallel(workers, pool, check_delay=3.0, concurrency=8,
+                                   log_cb=None, claimed_cb=None, done_cb=None,
+                                   cancel_cb=None) -> dict:
+    """Все аккаунты ПАРАЛЛЕЛЬНО тянут ники из общего списка и занимают свободные.
+
+    workers: список dict {id, label, api_id, api_hash, ss, proxy}.
+    pool: список кандидатов (общий на всех). Каждый аккаунт берёт следующий
+    свободный кандидат, проверяет и, если свободен, занимает — и на этом
+    завершается (один ник на аккаунт). Занятые/взятые кандидаты уходят из пула,
+    поэтому два аккаунта не бьются за один и тот же ник.
+    concurrency — сколько аккаунтов одновременно держат соединение (чтобы не
+    открывать все 76 разом). check_delay — пауза каждого аккаунта между проверками.
+    """
+    from pyrogram import raw
+    try:
+        from pyrogram.errors import FloodWait
+    except Exception:  # noqa: BLE001
+        FloodWait = None
+
+    pool = list(pool)
+    lock = asyncio.Lock()
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"claimed": [], "left": 0}
+
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+
+    async def next_cand():
+        async with lock:
+            return pool.pop(0) if pool else None
+
+    async def put_back(cand):
+        async with lock:
+            pool.append(cand)
+
+    async def worker(w):
+        label = w["label"]
+        async with sem:
+            if cancel_cb and cancel_cb():
+                if done_cb:
+                    done_cb()
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+            except Exception as e:  # noqa: BLE001
+                log(f"✗ {label}: не вошёл — {str(e)[:70]}")
+                if done_cb:
+                    done_cb()
+                return
+            try:
+                while True:
+                    if cancel_cb and cancel_cb():
+                        return
+                    cand = await next_cand()
+                    if cand is None:
+                        log(f"{label}: свободных ников в списке не осталось")
+                        return
+                    log(f"▶ {label}: проверяю @{cand}")
+                    try:
+                        free = await app.invoke(
+                            raw.functions.account.CheckUsername(username=cand))
+                    except Exception as e:  # noqa: BLE001
+                        if FloodWait and isinstance(e, FloodWait):
+                            wait = min(int(getattr(e, "value", check_delay) or check_delay), 90)
+                            log(f"   {label}: Telegram просит подождать {wait}с (@{cand})")
+                            await put_back(cand)
+                            await asyncio.sleep(wait)
+                            continue
+                        log(f"   {label}: @{cand} ошибка проверки — {str(e)[:60]}")
+                        await asyncio.sleep(check_delay)
+                        continue
+                    if free:
+                        try:
+                            await app.set_username(cand)
+                            log(f"✓ {label} ЗАНЯЛ @{cand}")
+                            if claimed_cb:
+                                claimed_cb(w["id"], cand)
+                            result["claimed"].append((label, cand))
+                            return
+                        except Exception as e:  # noqa: BLE001
+                            if FloodWait and isinstance(e, FloodWait):
+                                wait = min(int(getattr(e, "value", check_delay) or check_delay), 90)
+                                log(f"   {label}: подождать {wait}с перед @{cand}")
+                                await put_back(cand)
+                                await asyncio.sleep(wait)
+                                continue
+                            log(f"   {label}: @{cand} свободен, но не занял — {str(e)[:60]}")
+                    else:
+                        log(f"   {label}: @{cand} занят")
+                    await asyncio.sleep(check_delay)
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                if done_cb:
+                    done_cb()
+
+    await asyncio.gather(*(worker(w) for w in workers))
+    result["left"] = len(pool)
+    return result
+
+
 def normalize_usernames(text: str) -> list:
     """Разобрать список юзернеймов из текста, нормализовать и отфильтровать невалидные."""
     import re
