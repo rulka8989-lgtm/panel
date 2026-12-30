@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Прокси — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Прокси</h1>
+<p class="sub">Один прокси на всех или каждому свой. Формат: <code>scheme://[логин:пароль@]хост:порт</code> (socks5, socks4, http). Аккаунтов: {{ total }}, со своим прокси: {{ with_own }}.</p>
+
+<div class="card">
+  <h2>🌐 Один на всех (общий)</h2>
+  <p class="mut" style="font-size:13px">Удобно для ротационного прокси: один адрес выдаёт много IP. Применяется ко всем аккаунтам, у кого нет своего.</p>
+  <form method="post" action="/proxy/shared">
+    <input name="shared_proxy" value="{{ shared }}" placeholder="socks5://user:pass@host:1080" style="font-family:Consolas,monospace">
+    <label style="display:inline-flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="force_all" value="1" style="width:auto"> включить для ВСЕХ (очистить индивидуальные)</label>
+    <div><button type="submit">Сохранить общий</button>
+      {% if shared %}<span class="mut" style="margin-left:10px">текущий: <code>{{ shared }}</code></span>{% endif %}</div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>📋 Раздать список — каждому свой</h2>
+  <p class="mut" style="font-size:13px">По одному прокси в строке. Раздаются по порядку: 1-я строка → 1-му аккаунту в списке ниже, 2-я → 2-му и т.д.</p>
+  <form method="post" action="/proxy/bulk">
+    <textarea name="proxies" style="min-height:140px;font-family:Consolas,monospace" placeholder="socks5://u1:p1@host:1080&#10;socks5://u2:p2@host:1081&#10;http://u3:p3@host:8080"></textarea>
+    <div><button type="submit" onclick="return confirm('Раздать прокси по аккаунтам по порядку?')">Раздать по аккаунтам</button>
+      <button class="ghost" type="submit" formaction="/proxy/clear_all" onclick="return confirm('Убрать индивидуальные прокси у всех?')">Очистить у всех</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Аккаунты и их прокси</h2>
+  {% if rows %}
+  <table>
+    <tr><th>#</th><th>Аккаунт</th><th>Свой прокси (пусто = общий)</th><th></th></tr>
+    {% for r in rows %}{% set a = r.a %}
+    <tr>
+      <td class="mut">{{ loop.index }}</td>
+      <td>{{ a.label }}{% if a.username %}<div class="mut" style="font-size:11px">@{{ a.username }}</div>{% endif %}</td>
+      <td>
+        <form method="post" action="/proxy/one" class="inlineedit" style="width:100%">
+          <input type="hidden" name="account_id" value="{{ a.id }}">
+          <input name="proxy" value="{{ r.own }}" placeholder="общий" style="width:280px;font-family:Consolas,monospace;font-size:12px">
+          <button class="btn sm ghost" type="submit">ок</button>
+        </form>
+      </td>
+      <td>{% if r.own %}<span class="pill new">свой</span>{% else %}<span class="pill">общий</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="mut" style="font-size:12px;margin-top:10px">Оставь поле пустым и нажми «ок» — аккаунт вернётся на общий прокси. Проверить, какой IP реально выдаёт прокси сейчас, можно в карточке аккаунта (кнопка «Текущий IP»).</p>
+  {% else %}
+  <p class="mut">Аккаунтов пока нет. Добавь их на <a href="/">главной</a>.</p>
+  {% endif %}
+</div>
+{% endblock %}

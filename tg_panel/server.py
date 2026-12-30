@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "30"
+PANEL_VERSION = "31"
 
 
 def get_api_saved():
@@ -519,6 +519,15 @@ def _sales_bot() -> str:
     return (store.get_setting("sales_bot_username") or "prowg_bot").lstrip("@")
 
 
+def _proxy_to_str(p) -> str:
+    if not p:
+        return ""
+    auth = ""
+    if p.get("username"):
+        auth = p["username"] + (":" + p["password"] if p.get("password") else "") + "@"
+    return f"{p.get('scheme', 'socks5')}://{auth}{p.get('hostname')}:{p.get('port')}"
+
+
 _IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _ZIP_MAX_FILES = 1000
 _ZIP_MAX_BYTES = 300 * 1024 * 1024  # 300 МБ суммарно
@@ -740,6 +749,103 @@ def accounts_proxy():
     except Exception as e:  # noqa: BLE001
         return redir("/", err=f"Прокси: {e}")
     return redir("/", msg="Прокси обновлён")
+
+
+# ---------- раздел «Прокси» ----------
+@app.route("/proxy")
+def proxy_page():
+    accounts = store.list_accounts()
+    rows = []
+    with_own = 0
+    for a in accounts:
+        own = _proxy_to_str(a.proxy)
+        if own:
+            with_own += 1
+        rows.append({"a": a, "own": own})
+    return render_template("proxy.html", active="proxy", rows=rows,
+                           shared=shared_proxy_str_value(),
+                           total=len(accounts), with_own=with_own,
+                           msg=request.args.get("msg", ""),
+                           err=request.args.get("err", ""))
+
+
+def shared_proxy_str_value() -> str:
+    import json as _json
+    sp = store.get_setting("shared_proxy")
+    if not sp:
+        return ""
+    try:
+        return _proxy_to_str(_json.loads(sp))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+@app.route("/proxy/shared", methods=["POST"])
+def proxy_shared():
+    import json as _json
+    raw = (request.form.get("shared_proxy") or "").strip()
+    if not raw:
+        store.set_setting("shared_proxy", "")
+        return redir("/proxy", msg="Общий прокси очищен")
+    try:
+        proxy = analytics.parse_proxy(raw)
+    except Exception as e:  # noqa: BLE001
+        return redir("/proxy", err=f"Прокси: {e}")
+    store.set_setting("shared_proxy", _json.dumps(proxy))
+    msg = "Общий прокси сохранён — применяется ко всем, у кого нет своего"
+    if request.form.get("force_all"):
+        for a in store.list_accounts():
+            store.set_proxy(a.id, None)
+        msg = "Общий прокси включён для ВСЕХ (индивидуальные очищены)"
+    return redir("/proxy", msg=msg)
+
+
+@app.route("/proxy/one", methods=["POST"])
+def proxy_one():
+    aid = _to_int(request.form.get("account_id"))
+    raw = (request.form.get("proxy") or "").strip()
+    if not aid:
+        return redir("/proxy", err="Нет аккаунта")
+    if not raw:
+        store.set_proxy(aid, None)
+        return redir("/proxy", msg="Свой прокси убран (аккаунт пойдёт через общий)")
+    try:
+        store.set_proxy(aid, analytics.parse_proxy(raw))
+    except Exception as e:  # noqa: BLE001
+        return redir("/proxy", err=f"Прокси: {e}")
+    return redir("/proxy", msg="Прокси аккаунта сохранён")
+
+
+@app.route("/proxy/bulk", methods=["POST"])
+def proxy_bulk():
+    """Список прокси (по одному в строке) раздаётся аккаунтам по порядку: строка i → аккаунт i."""
+    lines = [x.strip() for x in (request.form.get("proxies") or "").splitlines() if x.strip()]
+    if not lines:
+        return redir("/proxy", err="Список прокси пуст")
+    accounts = store.list_accounts()
+    set_n = 0
+    bad = []
+    for a, line in zip(accounts, lines):
+        try:
+            store.set_proxy(a.id, analytics.parse_proxy(line))
+            set_n += 1
+        except Exception as e:  # noqa: BLE001
+            bad.append(f"{a.label}: {e}")
+    msg = f"Роздано прокси по аккаунтам: {set_n}"
+    if len(lines) > len(accounts):
+        msg += f" (лишних строк: {len(lines) - len(accounts)} — аккаунтов меньше)"
+    elif len(lines) < len(accounts):
+        msg += f" (аккаунтов без прокси осталось: {len(accounts) - len(lines)})"
+    if bad:
+        return redir("/proxy", err="Ошибки: " + "; ".join(bad[:3]))
+    return redir("/proxy", msg=msg)
+
+
+@app.route("/proxy/clear_all", methods=["POST"])
+def proxy_clear_all():
+    for a in store.list_accounts():
+        store.set_proxy(a.id, None)
+    return redir("/proxy", msg="Индивидуальные прокси очищены у всех (останется общий, если задан)")
 
 
 @app.route("/accounts/group", methods=["POST"])
