@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "34"
+PANEL_VERSION = "35"
 
 
 def get_api_saved():
@@ -629,6 +629,12 @@ def job_cancel(jid):
     from flask import jsonify
     jobs.cancel(jid)
     return jsonify({"ok": True})
+
+
+@app.route("/jobs/active")
+def jobs_active():
+    from flask import jsonify
+    return jsonify({"active": jobs.list_active()})
 
 
 def _ids_from(val):

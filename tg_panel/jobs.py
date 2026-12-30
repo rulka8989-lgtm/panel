@@ -93,6 +93,29 @@ def get(jid: str):
         return dict(j) if j else None
 
 
+def list_active() -> list:
+    """Задачи, которые сейчас идут (не завершены) — для сквозного индикатора."""
+    with _lock:
+        out = []
+        for j in _jobs.values():
+            if not j["done"]:
+                out.append({
+                    "id": j["id"], "title": j["title"],
+                    "progress": j["progress"], "total": j["total"],
+                    "cancelled": j.get("cancelled", False),
+                })
+        return out
+
+
+def list_recent_done(limit: int = 5) -> list:
+    """Недавно завершённые задачи (для короткого уведомления после возврата)."""
+    with _lock:
+        done = [j for j in _jobs.values() if j["done"]]
+    done.sort(key=lambda x: x["updated"], reverse=True)
+    return [{"id": j["id"], "title": j["title"], "status": j["status"],
+             "result": j["result"]} for j in done[:limit]]
+
+
 def run_bg(title: str, target, total: int = 0) -> str:
     """Запустить target(jid) в фоне. target сам пишет прогресс через log/set_progress/finish."""
     jid = new_job(title, total)
