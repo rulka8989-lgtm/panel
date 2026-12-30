@@ -24,6 +24,32 @@
   {% endif %}
 </div>
 
+{% if acc %}
+<div class="card">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <h2 style="margin:0">📢 Каналы аккаунта <span class="mut" style="font-size:13px">(<span id="chcount">{{ channels|selectattr('alive')|list|length }}</span>)</span></h2>
+    <button class="btn sm" type="button" onclick="loadChannels()">↻ Подтянуть из Telegram</button>
+  </div>
+  <p class="mut" style="font-size:12px;margin-top:4px">Каналы, которые аккаунт создал/занял. «Подтянуть из Telegram» сверит с реальностью (добавит созданные вне панели, отметит удалённые).</p>
+  <div id="chbox" style="margin-top:10px">
+    {% if channels %}
+    <table>
+      <tr><th>Юзернейм</th><th>Название</th><th>Статус</th></tr>
+      {% for ch in channels %}
+      <tr>
+        <td>{% if ch.username %}<a href="https://t.me/{{ ch.username }}" target="_blank">@{{ ch.username }}</a>{% else %}<span class="mut">—</span>{% endif %}</td>
+        <td>{{ ch.title or '—' }}</td>
+        <td>{% if ch.alive %}<span class="pill ok">есть</span>{% else %}<span class="pill bad">удалён</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% else %}
+    <p class="mut">Пока нет записей. Создай каналы в разделе «Ники каналами» или нажми «Подтянуть из Telegram».</p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
 {% endblock %}
 {% block scripts %}
 <script>
@@ -73,6 +99,27 @@ function loadHealth(spam){
   document.getElementById('hbox').innerHTML='<p class="mut">⏳ Загружаю'+(spam?' + проверяю спам':'')+'… это занимает несколько секунд.</p>';
   fetch('/account/'+AID+'/health'+(spam?'?spam=1':'')).then(function(r){return r.json()}).then(render)
     .catch(function(e){document.getElementById('hbox').innerHTML='<div class="flash err">Ошибка загрузки: '+e+'</div>';});
+}
+function renderChannels(list){
+  var box=document.getElementById('chbox');
+  var alive=list.filter(function(c){return c.alive});
+  document.getElementById('chcount').textContent=alive.length;
+  if(!list.length){ box.innerHTML='<p class="mut">Каналов не найдено.</p>'; return; }
+  var h='<table><tr><th>Юзернейм</th><th>Название</th><th>Статус</th></tr>';
+  list.forEach(function(c){
+    h+='<tr><td>'+(c.username?'<a href="https://t.me/'+c.username+'" target="_blank">@'+c.username+'</a>':'<span class="mut">—</span>')+'</td>';
+    h+='<td>'+(c.title||'—')+'</td>';
+    h+='<td>'+(c.alive?'<span class="pill ok">есть</span>':'<span class="pill bad">удалён</span>')+'</td></tr>';
+  });
+  box.innerHTML=h+'</table>';
+}
+function loadChannels(){
+  if(AID===null)return;
+  document.getElementById('chbox').innerHTML='<p class="mut">⏳ Подтягиваю каналы из Telegram…</p>';
+  fetch('/account/'+AID+'/channels').then(function(r){return r.json()}).then(function(d){
+    renderChannels(d.channels||[]);
+    if(d.error){ document.getElementById('chbox').insertAdjacentHTML('afterbegin','<div class="flash err" style="margin-bottom:8px">Не удалось опросить Telegram: '+d.error+' (показаны сохранённые записи)</div>'); }
+  }).catch(function(e){document.getElementById('chbox').innerHTML='<div class="flash err">Ошибка: '+e+'</div>';});
 }
 if(AID!==null) loadHealth(false);
 </script>

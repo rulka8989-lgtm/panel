@@ -512,6 +512,37 @@ async def claim_usernames_parallel(workers, pool, check_delay=3.0, concurrency=8
     return result
 
 
+async def list_owned_channels(api_id, api_hash, session_string, proxy=None) -> list:
+    """Каналы, которыми аккаунт ВЛАДЕЕТ (создал). Для сверки с записями панели.
+
+    Возвращает [{chat_id, username, title, members}]. Берём только каналы, где
+    аккаунт — создатель (is_creator), чтобы показать именно «что он создал».
+    """
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    out = []
+    try:
+        async for d in app.get_dialogs():
+            chat = d.chat
+            if not chat:
+                continue
+            ctype = getattr(chat, "type", None)
+            tname = getattr(ctype, "name", str(ctype or "")).upper()
+            if "CHANNEL" not in tname:
+                continue
+            if not getattr(chat, "is_creator", False):
+                continue
+            out.append({
+                "chat_id": chat.id,
+                "username": getattr(chat, "username", None),
+                "title": getattr(chat, "title", None),
+                "members": getattr(chat, "members_count", None),
+            })
+    finally:
+        await app.stop()
+    return out
+
+
 async def claim_channels_parallel(workers, pool, title_tpl="", per_account_cap=3,
                                   check_delay=3.0, concurrency=6,
                                   log_cb=None, claimed_cb=None, done_cb=None,

@@ -125,6 +125,19 @@ class Store:
                 )
                 """
             )
+            c.execute(
+                """
+                CREATE TABLE IF NOT EXISTS channels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    account_id INTEGER NOT NULL,
+                    chat_id INTEGER,
+                    username TEXT,
+                    title TEXT,
+                    created_at REAL NOT NULL,
+                    alive INTEGER NOT NULL DEFAULT 1
+                )
+                """
+            )
             self._migrate(c)
 
     def _migrate(self, c: sqlite3.Connection) -> None:
@@ -394,3 +407,70 @@ class Store:
     def delete_deal(self, deal_id: int) -> None:
         with self._conn() as c:
             c.execute("DELETE FROM ad_deals WHERE id = ?", (deal_id,))
+
+    # ---- каналы, созданные аккаунтами ----
+    def add_channel(self, account_id: int, username: str | None,
+                    chat_id: int | None = None, title: str | None = None) -> int:
+        with self._conn() as c:
+            # не дублируем один и тот же username у одного аккаунта
+            if username:
+                row = c.execute(
+                    "SELECT id FROM channels WHERE account_id=? AND username=?",
+                    (account_id, username)).fetchone()
+                if row:
+                    c.execute("UPDATE channels SET alive=1, chat_id=COALESCE(?,chat_id),"
+                              " title=COALESCE(?,title) WHERE id=?",
+                              (chat_id, title, row["id"]))
+                    return int(row["id"])
+            cur = c.execute(
+                "INSERT INTO channels(account_id, chat_id, username, title, created_at, alive)"
+                " VALUES(?,?,?,?,?,1)",
+                (account_id, chat_id, username, title, time.time()))
+            return int(cur.lastrowid)
+
+    def list_channels(self, account_id: int | None = None) -> list[dict]:
+        with self._conn() as c:
+            if account_id is None:
+                rows = c.execute(
+                    "SELECT * FROM channels ORDER BY created_at DESC").fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT * FROM channels WHERE account_id=? ORDER BY created_at DESC",
+                    (account_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_channels(self, account_id: int) -> int:
+        with self._conn() as c:
+            r = c.execute("SELECT COUNT(*) n FROM channels WHERE account_id=? AND alive=1",
+                          (account_id,)).fetchone()
+        return int(r["n"]) if r else 0
+
+    def reconcile_channels(self, account_id: int, live: list[dict]) -> None:
+        """Сверка с реальностью: live — список {username,chat_id,title} из Telegram.
+
+        Добавляем новые, помечаем отсутствующие как alive=0, присутствующие как alive=1.
+        """
+        live_names = {(x.get("username") or "").lower() for x in live if x.get("username")}
+        with self._conn() as c:
+            existing = {(r["username"] or "").lower(): r["id"]
+                        for r in c.execute("SELECT id, username FROM channels WHERE account_id=?",
+                                           (account_id,)).fetchall()}
+            for x in live:
+                u = (x.get("username") or "")
+                if not u:
+                    continue
+                if u.lower() in existing:
+                    c.execute("UPDATE channels SET alive=1, chat_id=COALESCE(?,chat_id),"
+                              " title=COALESCE(?,title) WHERE id=?",
+                              (x.get("chat_id"), x.get("title"), existing[u.lower()]))
+                else:
+                    c.execute("INSERT INTO channels(account_id,chat_id,username,title,created_at,alive)"
+                              " VALUES(?,?,?,?,?,1)",
+                              (account_id, x.get("chat_id"), u, x.get("title"), time.time()))
+            for uname_low, cid in existing.items():
+                if uname_low and uname_low not in live_names:
+                    c.execute("UPDATE channels SET alive=0 WHERE id=?", (cid,))
+
+    def delete_channel_record(self, rec_id: int) -> None:
+        with self._conn() as c:
+            c.execute("DELETE FROM channels WHERE id=?", (rec_id,))

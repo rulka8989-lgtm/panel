@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "33"
+PANEL_VERSION = "34"
 
 
 def get_api_saved():
@@ -215,7 +215,10 @@ def channels_apply():
             jobs.log(jid, msg)
 
         def claimed_cb(acc_id, username, chat_id):
-            pass  # запись ведётся в логе задачи
+            try:
+                store.add_channel(acc_id, username, chat_id=chat_id, title=username)
+            except Exception:  # noqa: BLE001
+                pass
 
         def done_cb():
             done["n"] += 1
@@ -466,7 +469,8 @@ def account_detail(account_id: int):
     if not acc or not conn:
         return render_template("account.html", acc=acc, err="Аккаунт не найден", proxy=None)
     # Страница открывается мгновенно; данные подтянет JS через /account/<id>/health
-    return render_template("account.html", acc=acc, err="", proxy=conn[3])
+    return render_template("account.html", acc=acc, err="", proxy=conn[3],
+                           channels=store.list_channels(account_id))
 
 
 @app.route("/account/<int:account_id>/health")
@@ -492,6 +496,23 @@ def account_health_json(account_id: int):
         out["error"] = err_detail(e)
         store.set_health(account_id, "dead", error=str(e)[:200])
     return jsonify(out)
+
+
+@app.route("/account/<int:account_id>/channels")
+def account_channels_json(account_id: int):
+    """Подтянуть реальные каналы аккаунта из Telegram и сверить с записями."""
+    from flask import jsonify
+    conn = store.get_connection(account_id)
+    if not conn:
+        return jsonify({"error": "нет аккаунта"}), 404
+    api_id, api_hash, ss, proxy = conn
+    try:
+        live = run_async(analytics.list_owned_channels(api_id, api_hash, ss, proxy))
+        store.reconcile_channels(account_id, live)
+        return jsonify({"error": None, "channels": store.list_channels(account_id)})
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"error": err_detail(e),
+                        "channels": store.list_channels(account_id)}), 200
 
 
 @app.route("/settings/bot", methods=["POST"])
