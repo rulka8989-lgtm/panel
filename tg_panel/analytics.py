@@ -512,6 +512,139 @@ async def claim_usernames_parallel(workers, pool, check_delay=3.0, concurrency=8
     return result
 
 
+async def claim_channels_parallel(workers, pool, title_tpl="", per_account_cap=3,
+                                  check_delay=3.0, concurrency=6,
+                                  log_cb=None, claimed_cb=None, done_cb=None,
+                                  cancel_cb=None) -> dict:
+    """Параллельно занимать свободные ники КАНАЛАМИ.
+
+    Для каждого аккаунта: если у него есть свой личный @username — он берёт из
+    общего списка свободные ники и на каждый создаёт новый канал с этим публичным
+    юзернеймом (копит хорошие имена как каналы). Аккаунты без своего @ пропускаются.
+    per_account_cap — максимум каналов на один аккаунт (защита от лимитов Telegram).
+    title_tpl — заголовок канала; {nick} подставит сам ник. Пусто = заголовок = ник.
+    """
+    from pyrogram import raw
+    try:
+        from pyrogram.errors import FloodWait
+    except Exception:  # noqa: BLE001
+        FloodWait = None
+
+    pool = list(pool)
+    lock = asyncio.Lock()
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"created": [], "skipped_no_username": 0, "left": 0}
+
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+
+    async def next_cand():
+        async with lock:
+            return pool.pop(0) if pool else None
+
+    async def put_back(cand):
+        async with lock:
+            pool.append(cand)
+
+    def title_for(cand):
+        return (title_tpl or "").replace("{nick}", cand) if title_tpl else cand
+
+    async def worker(w):
+        label = w["label"]
+        async with sem:
+            if cancel_cb and cancel_cb():
+                if done_cb:
+                    done_cb()
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+            except Exception as e:  # noqa: BLE001
+                log(f"✗ {label}: не вошёл — {str(e)[:70]}")
+                if done_cb:
+                    done_cb()
+                return
+            try:
+                try:
+                    me = await app.get_me()
+                except Exception as e:  # noqa: BLE001
+                    log(f"✗ {label}: не удалось получить профиль — {str(e)[:60]}")
+                    return
+                if not me.username:
+                    log(f"⤼ {label}: нет своего @username — пропускаю (условие задачи)")
+                    result["skipped_no_username"] += 1
+                    return
+
+                made = 0
+                while made < per_account_cap:
+                    if cancel_cb and cancel_cb():
+                        return
+                    cand = await next_cand()
+                    if cand is None:
+                        log(f"{label}: свободных ников в списке не осталось")
+                        return
+                    log(f"▶ {label}: проверяю @{cand}")
+                    try:
+                        free = await app.invoke(
+                            raw.functions.account.CheckUsername(username=cand))
+                    except Exception as e:  # noqa: BLE001
+                        if FloodWait and isinstance(e, FloodWait):
+                            wait = min(int(getattr(e, "value", check_delay) or check_delay), 120)
+                            log(f"   {label}: подождать {wait}с (@{cand})")
+                            await put_back(cand)
+                            await asyncio.sleep(wait)
+                            continue
+                        log(f"   {label}: @{cand} ошибка проверки — {str(e)[:60]}")
+                        await asyncio.sleep(check_delay)
+                        continue
+                    if not free:
+                        log(f"   {label}: @{cand} занят")
+                        await asyncio.sleep(check_delay)
+                        continue
+                    # ник свободен → создаём канал и вешаем на него юзернейм
+                    try:
+                        chat = await app.create_channel(title_for(cand))
+                    except Exception as e:  # noqa: BLE001
+                        if FloodWait and isinstance(e, FloodWait):
+                            wait = min(int(getattr(e, "value", check_delay) or check_delay), 120)
+                            log(f"   {label}: Telegram просит подождать {wait}с перед созданием канала")
+                            await put_back(cand)
+                            await asyncio.sleep(wait)
+                            continue
+                        log(f"   {label}: не смог создать канал для @{cand} — {str(e)[:60]}")
+                        await put_back(cand)
+                        await asyncio.sleep(check_delay)
+                        continue
+                    try:
+                        await app.set_chat_username(chat.id, cand)
+                        log(f"✓ {label}: создал канал @{cand}")
+                        if claimed_cb:
+                            claimed_cb(w["id"], cand, chat.id)
+                        result["created"].append((label, cand))
+                        made += 1
+                    except Exception as e:  # noqa: BLE001
+                        # имя уже заняли в гонке или ошибка — убираем пустой канал
+                        log(f"   {label}: @{cand} не удалось повесить на канал — {str(e)[:50]}; удаляю пустой канал")
+                        try:
+                            await app.delete_channel(chat.id)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    await asyncio.sleep(check_delay)
+                log(f"{label}: достигнут лимит каналов на аккаунт ({per_account_cap})")
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                if done_cb:
+                    done_cb()
+
+    await asyncio.gather(*(worker(w) for w in workers))
+    result["left"] = len(pool)
+    return result
+
+
 async def set_photos_parallel(workers, pause=4.0, concurrency=6,
                               log_cb=None, done_cb=None, cancel_cb=None) -> dict:
     """Параллельно поставить каждому аккаунту его аватарку.

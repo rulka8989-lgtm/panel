@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "31"
+PANEL_VERSION = "32"
 
 
 def get_api_saved():
@@ -108,6 +108,77 @@ def settings_proxy_shared():
             store.set_proxy(a.id, None)
         msg = "Общий прокси сохранён и включён для ВСЕХ аккаунтов (индивидуальные очищены)"
     return redir("/", msg=msg)
+
+
+@app.route("/channels", methods=["GET"])
+def channels_form():
+    ids = _ids_from(request.args.get("ids", ""))
+    allacc = store.list_accounts()
+    selected = [a for a in allacc if a.id in ids] if ids else allacc
+    ready = [a for a in selected if a.username]
+    return render_template("channels.html", active="channels", selected=selected,
+                           ready=ready, sel_ids=",".join(str(a.id) for a in selected))
+
+
+@app.route("/channels/apply", methods=["POST"])
+def channels_apply():
+    f = request.form
+    ids = _ids_from(f.get("ids", ""))
+    accounts = [a for a in store.list_accounts() if a.id in ids]
+    if not accounts:
+        return redir("/channels", err="Не выбраны аккаунты")
+    pool = analytics.normalize_usernames(f.get("usernames", ""))
+    if not pool:
+        return redir("/channels", err="Список ников пуст или все невалидны (5-32 симв., латиница/цифры/_)")
+    check_delay = max(1.0, _to_float(f.get("check_delay"), 3.0) or 3.0)
+    concurrency = max(1, min(len(accounts), _to_int(f.get("concurrency"), 6) or 6))
+    cap = max(1, min(50, _to_int(f.get("per_account_cap"), 3) or 3))
+    title_tpl = (f.get("title_tpl") or "").strip()
+
+    workers = []
+    for a in accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            workers.append({"id": a.id, "label": a.label, "tg": a.tg_user_id,
+                            "api_id": conn[0], "api_hash": conn[1],
+                            "ss": conn[2], "proxy": conn[3]})
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(workers))
+        jobs.log(jid, f"Список: {len(pool)} ников. Аккаунтов: {len(workers)}. "
+                      f"До {cap} каналов на аккаунт. Одновременно: {concurrency}, пауза {check_delay:g}с.")
+        jobs.log(jid, "Каждый аккаунт со своим @ берёт свободные ники и создаёт на них каналы. Без своего @ — пропускается.")
+        done = {"n": 0}
+
+        def log_cb(msg):
+            jobs.log(jid, msg)
+
+        def claimed_cb(acc_id, username, chat_id):
+            pass  # запись ведётся в логе задачи
+
+        def done_cb():
+            done["n"] += 1
+            jobs.set_progress(jid, done["n"], len(workers))
+
+        try:
+            res = asyncio.run(analytics.claim_channels_parallel(
+                workers, pool, title_tpl=title_tpl, per_account_cap=cap,
+                check_delay=check_delay, concurrency=concurrency,
+                log_cb=log_cb, claimed_cb=claimed_cb, done_cb=done_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"created": [], "skipped_no_username": 0, "left": len(pool)}
+        if jobs.is_cancelled(jid):
+            jobs.log(jid, "⛔ Остановлено.")
+        created = res.get("created", [])
+        jobs.log(jid, f"Итог: создано каналов {len(created)}, пропущено без @ {res.get('skipped_no_username', 0)}, "
+                      f"осталось свободных ников: {res.get('left', 0)}")
+        jobs.finish(jid, result={"created": [f"{l} → @{u}" for l, u in created],
+                                 "left": res.get("left", 0)})
+
+    jid = jobs.run_bg("Занятие ников каналами", task, len(workers))
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/profile", methods=["GET"])

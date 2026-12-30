@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Ники каналами — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Занять ники каналами</h1>
+<p class="sub">Даёшь список ников — аккаунты параллельно проверяют их и на каждый свободный <b>создают канал</b> с этим публичным юзернеймом. Работают только аккаунты, у которых уже есть свой @username. Выбрано: {{ selected|length }}, из них со своим @: {{ ready|length }}.</p>
+
+{% if not selected %}
+<div class="card"><p class="mut">Нет выбранных аккаунтов. На <a href="/">главной</a> отметь нужные галочками и зайди сюда, или открой раздел — возьмутся все.</p></div>
+{% else %}
+
+{% if ready|length < selected|length %}
+<div class="card"><p class="mut">⚠ {{ selected|length - ready|length }} аккаунт(ов) без своего @username будут пропущены (так в задаче). Сначала выдай им юзернеймы в разделе «Оформление» или «Юзернеймы».</p></div>
+{% endif %}
+
+<form method="post" action="/channels/apply">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+
+  <div class="card">
+    <h2>Аккаунты со своим @ ({{ ready|length }})</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      {% for a in ready %}<span class="pill ok">{{ a.label }} · @{{ a.username }}</span>{% endfor %}
+      {% if not ready %}<span class="mut">Ни у одного из выбранных нет своего @ — создавать каналы некому.</span>{% endif %}
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Список ников для каналов</h2>
+    <label>По одному в строке (или через запятую/пробел), с @ или без. Валидны: 5–32 символа, латиница/цифры/_.</label>
+    <textarea name="usernames" style="min-height:160px" placeholder="prowg_news&#10;vpn_channel&#10;proxy_fast&#10;..." required></textarea>
+
+    <label>Заголовок канала (необязательно; <code>{nick}</code> подставит сам ник)</label>
+    <input name="title_tpl" placeholder="напр. {nick}  или  PROWG | {nick}">
+
+    <div class="row3">
+      <div><label>Пауза между действиями, сек</label><input name="check_delay" type="number" step="0.5" value="3"></div>
+      <div><label>Макс. каналов на аккаунт</label><input name="per_account_cap" type="number" value="3" min="1" max="50"></div>
+      <div><label>Сколько аккаунтов сразу</label><input name="concurrency" type="number" value="6" min="1"></div>
+    </div>
+    <p class="mut" style="font-size:12px">Telegram ограничивает число публичных каналов на аккаунт — не ставь лимит слишком большим, иначе поймаешь ограничение. Если имя займут в момент создания, панель удалит пустой канал.</p>
+
+    <div><button type="submit" onclick="return confirm('Создавать каналы на свободные ники {{ ready|length }} аккаунтами?')">Начать занимать каналами</button></div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
