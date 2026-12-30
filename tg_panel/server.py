@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "32"
+PANEL_VERSION = "33"
 
 
 def get_api_saved():
@@ -108,6 +108,67 @@ def settings_proxy_shared():
             store.set_proxy(a.id, None)
         msg = "Общий прокси сохранён и включён для ВСЕХ аккаунтов (индивидуальные очищены)"
     return redir("/", msg=msg)
+
+
+@app.route("/talk", methods=["GET"])
+def talk_form():
+    ids = _ids_from(request.args.get("ids", ""))
+    allacc = store.list_accounts()
+    selected = [a for a in allacc if a.id in ids] if ids else allacc
+    addressable = [a for a in selected if a.username]
+    return render_template("talk.html", active="talk", selected=selected,
+                           addressable=addressable,
+                           sel_ids=",".join(str(a.id) for a in selected),
+                           phrases="\n".join(analytics.DEFAULT_CHAT_PHRASES))
+
+
+@app.route("/talk/apply", methods=["POST"])
+def talk_apply():
+    f = request.form
+    ids = _ids_from(f.get("ids", ""))
+    accounts = [a for a in store.list_accounts() if a.id in ids]
+    if len(accounts) < 2:
+        return redir("/talk", err="Нужно минимум 2 аккаунта для общения")
+    phrases = [x.strip() for x in (f.get("phrases") or "").splitlines() if x.strip()]
+    rounds = max(1, min(5000, _to_int(f.get("rounds"), 30) or 30))
+    dmin = max(1.0, _to_float(f.get("delay_min"), 5.0) or 5.0)
+    dmax = max(dmin, _to_float(f.get("delay_max"), 20.0) or 20.0)
+    concurrency = max(1, min(len(accounts), _to_int(f.get("concurrency"), 8) or 8))
+
+    workers = []
+    for a in accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            workers.append({"id": a.id, "label": a.label, "username": a.username,
+                            "api_id": conn[0], "api_hash": conn[1],
+                            "ss": conn[2], "proxy": conn[3]})
+
+    def task(jid):
+        jobs.set_progress(jid, 0, rounds)
+        jobs.log(jid, f"Общение между своими аккаунтами. Участников: {len(workers)}, сообщений: {rounds}, "
+                      f"пауза {dmin:g}–{dmax:g}с.")
+
+        def log_cb(msg):
+            jobs.log(jid, msg)
+
+        def progress_cb(n, total):
+            jobs.set_progress(jid, n, total)
+
+        try:
+            res = asyncio.run(analytics.converse_accounts(
+                workers, phrases=phrases, rounds=rounds,
+                delay_min=dmin, delay_max=dmax, concurrency=concurrency,
+                log_cb=log_cb, progress_cb=progress_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"sent": 0, "errors": 0, "started": 0}
+        jobs.log(jid, f"Итог: отправлено {res.get('sent', 0)}, ошибок {res.get('errors', 0)}, "
+                      f"в сети было {res.get('started', 0)} аккаунтов")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Общение аккаунтов (прогрев)", task, rounds)
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/channels", methods=["GET"])

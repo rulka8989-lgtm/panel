@@ -645,6 +645,97 @@ async def claim_channels_parallel(workers, pool, title_tpl="", per_account_cap=3
     return result
 
 
+DEFAULT_CHAT_PHRASES = [
+    "привет", "как дела?", "норм, ты как?", "что нового?", "видел?", "ок",
+    "давай позже", "хорошо", "договорились", "спасибо", "+", "ахаха",
+    "понял", "скоро буду", "на связи", "ладно", "супер", "ясно", "ну как там?",
+    "сделал?", "почти", "завтра обсудим", "всё ровно", "го", "позже наберу",
+]
+
+
+async def converse_accounts(workers, phrases=None, rounds=30,
+                            delay_min=5.0, delay_max=20.0, concurrency=8,
+                            log_cb=None, progress_cb=None, cancel_cb=None) -> dict:
+    """Аккаунты пользователя переписываются МЕЖДУ СОБОЙ (прогрев активности).
+
+    Только свои аккаунты из workers пишут друг другу короткие бытовые фразы со
+    случайными задержками. Получатель выбирается из тех, у кого есть @username
+    (чтобы адресат точно резолвился). Это не рассылка чужим людям — замкнутый
+    круг собственных аккаунтов.
+    """
+    import random
+
+    phrases = [p for p in (phrases or DEFAULT_CHAT_PHRASES) if p.strip()] or DEFAULT_CHAT_PHRASES
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"sent": 0, "errors": 0, "started": 0}
+
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+
+    # поднимаем клиентов (ограниченно параллельно) и держим живыми
+    started = {}  # id -> {app, label, username}
+
+    async def boot(w):
+        async with sem:
+            if cancel_cb and cancel_cb():
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+                me = await app.get_me()
+                started[w["id"]] = {"app": app, "label": w["label"],
+                                    "username": me.username or w.get("username")}
+            except Exception as e:  # noqa: BLE001
+                log(f"✗ {w['label']}: не вошёл — {str(e)[:60]}")
+
+    await asyncio.gather(*(boot(w) for w in workers))
+    result["started"] = len(started)
+    ids = list(started.keys())
+    addressable = [i for i in ids if started[i]["username"]]
+
+    if len(ids) < 2 or not addressable:
+        log("Нужно минимум 2 живых аккаунта и хотя бы один с @username как адресат.")
+        for v in started.values():
+            try:
+                await v["app"].stop()
+            except Exception:  # noqa: BLE001
+                pass
+        return result
+
+    log(f"В разговоре: {len(ids)} аккаунтов, адресатов с @: {len(addressable)}. Сообщений: {rounds}.")
+    try:
+        for n in range(rounds):
+            if cancel_cb and cancel_cb():
+                log("⛔ Остановлено.")
+                break
+            rcpt_id = random.choice(addressable)
+            sender_candidates = [i for i in ids if i != rcpt_id]
+            if not sender_candidates:
+                continue
+            sender_id = random.choice(sender_candidates)
+            s = started[sender_id]
+            r = started[rcpt_id]
+            text = random.choice(phrases)
+            try:
+                await s["app"].send_message("@" + r["username"], text)
+                result["sent"] += 1
+                log(f"✉ {s['label']} → @{r['username']}: {text}")
+            except Exception as e:  # noqa: BLE001
+                result["errors"] += 1
+                log(f"✗ {s['label']} → @{r['username']}: {str(e)[:60]}")
+            if progress_cb:
+                progress_cb(n + 1, rounds)
+            await asyncio.sleep(random.uniform(delay_min, delay_max))
+    finally:
+        for v in started.values():
+            try:
+                await v["app"].stop()
+            except Exception:  # noqa: BLE001
+                pass
+    return result
+
+
 async def set_photos_parallel(workers, pause=4.0, concurrency=6,
                               log_cb=None, done_cb=None, cancel_cb=None) -> dict:
     """Параллельно поставить каждому аккаунту его аватарку.

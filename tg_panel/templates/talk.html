@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Общение — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Общение аккаунтов (прогрев)</h1>
+<p class="sub">Твои аккаунты переписываются <b>между собой</b> короткими бытовыми фразами со случайными задержками — чтобы выглядели живыми и активными. Это замкнутый круг твоих же аккаунтов, не рассылка чужим. Выбрано: {{ selected|length }}, адресатов с @: {{ addressable|length }}.</p>
+
+{% if selected|length < 2 %}
+<div class="card"><p class="mut">Нужно минимум 2 аккаунта. На <a href="/">главной</a> отметь нужные галочками и зайди сюда, или открой раздел — возьмутся все.</p></div>
+{% else %}
+
+{% if not addressable %}
+<div class="card"><p class="mut">⚠ Ни у одного выбранного аккаунта нет @username — им некому адресовать сообщения. Сначала выдай юзернеймы в разделе «Оформление».</p></div>
+{% endif %}
+
+<form method="post" action="/talk/apply">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+
+  <div class="card">
+    <h2>Участники ({{ selected|length }})</h2>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      {% for a in selected %}<span class="pill {{ 'ok' if a.username else 'new' }}">{{ a.label }}{% if a.username %} · @{{ a.username }}{% endif %}</span>{% endfor %}
+    </div>
+    <p class="mut" style="font-size:12px;margin-top:8px">Адресатом может быть только аккаунт с @username; писать может любой. Для живой картинки лучше, чтобы @ был у большинства.</p>
+  </div>
+
+  <div class="card">
+    <h2>Фразы</h2>
+    <label>По одной в строке. Берутся случайно. Можешь заменить на свои.</label>
+    <textarea name="phrases" style="min-height:140px">{{ phrases }}</textarea>
+
+    <div class="row3">
+      <div><label>Сколько сообщений всего</label><input name="rounds" type="number" value="30" min="1"></div>
+      <div><label>Пауза от, сек</label><input name="delay_min" type="number" step="0.5" value="5"></div>
+      <div><label>Пауза до, сек</label><input name="delay_max" type="number" step="0.5" value="20"></div>
+    </div>
+    <label>Сколько аккаунтов держать в сети одновременно</label>
+    <input name="concurrency" type="number" value="8" min="1" style="width:120px">
+    <p class="mut" style="font-size:12px">Чем больше и разброснее паузы — тем естественнее и безопаснее. Для прогрева лучше понемногу, но регулярно.</p>
+
+    <div><button type="submit" onclick="return confirm('Запустить общение между {{ selected|length }} аккаунтами?')">Начать общение</button></div>
+  </div>
+</form>
+{% endif %}
+{% endblock %}
