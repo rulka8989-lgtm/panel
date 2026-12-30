@@ -512,6 +512,79 @@ async def claim_usernames_parallel(workers, pool, check_delay=3.0, concurrency=8
     return result
 
 
+async def set_photos_parallel(workers, pause=4.0, concurrency=6,
+                              log_cb=None, done_cb=None, cancel_cb=None) -> dict:
+    """Параллельно поставить каждому аккаунту его аватарку.
+
+    workers: список dict {id, label, api_id, api_hash, ss, proxy, photo}.
+    Каждому назначено своё фото (photo — путь к файлу). Ставим с ограничением
+    одновременных подключений и паузой у каждого аккаунта.
+    """
+    try:
+        from pyrogram.errors import FloodWait
+    except Exception:  # noqa: BLE001
+        FloodWait = None
+
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"ok": 0, "fail": 0}
+
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+
+    async def worker(w):
+        label = w["label"]
+        async with sem:
+            if cancel_cb and cancel_cb():
+                if done_cb:
+                    done_cb()
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+            except Exception as e:  # noqa: BLE001
+                log(f"✗ {label}: не вошёл — {str(e)[:70]}")
+                result["fail"] += 1
+                if done_cb:
+                    done_cb()
+                return
+            try:
+                import os
+                photo = w.get("photo")
+                name = os.path.basename(photo) if photo else "?"
+                log(f"▶ {label}: ставлю аватар {name}")
+                try:
+                    await app.set_profile_photo(photo=photo)
+                    log(f"✓ {label}: аватар обновлён ({name})")
+                    result["ok"] += 1
+                except Exception as e:  # noqa: BLE001
+                    if FloodWait and isinstance(e, FloodWait):
+                        wait = min(int(getattr(e, "value", pause) or pause), 90)
+                        log(f"   {label}: Telegram просит подождать {wait}с, пробую снова")
+                        await asyncio.sleep(wait)
+                        try:
+                            await app.set_profile_photo(photo=photo)
+                            log(f"✓ {label}: аватар обновлён ({name})")
+                            result["ok"] += 1
+                        except Exception as e2:  # noqa: BLE001
+                            log(f"✗ {label}: не удалось — {str(e2)[:60]}")
+                            result["fail"] += 1
+                    else:
+                        log(f"✗ {label}: не удалось — {str(e)[:60]}")
+                        result["fail"] += 1
+                await asyncio.sleep(pause)
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                if done_cb:
+                    done_cb()
+
+    await asyncio.gather(*(worker(w) for w in workers))
+    return result
+
+
 def normalize_usernames(text: str) -> list:
     """Разобрать список юзернеймов из текста, нормализовать и отфильтровать невалидные."""
     import re

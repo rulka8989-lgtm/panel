@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "29"
+PANEL_VERSION = "30"
 
 
 def get_api_saved():
@@ -192,6 +192,69 @@ def profile_apply():
         jobs.finish(jid, result={"ok": ok, "total": len(accounts)})
 
     jid = jobs.run_bg("Оформление профилей", task, len(accounts))
+    return redirect(f"/job/{jid}/view")
+
+
+@app.route("/photos/apply", methods=["POST"])
+def photos_apply():
+    import tempfile
+    f = request.form
+    ids = _ids_from(f.get("ids", ""))
+    accounts = [a for a in store.list_accounts() if a.id in ids]
+    if not accounts:
+        return redir("/profile", err="Не выбраны аккаунты для аватарок")
+
+    uf = request.files.get("photos_zip")
+    if not uf or not uf.filename:
+        return redir("/profile", err="Прикрепи ZIP-архив с фотками")
+
+    tmpdir = tempfile.mkdtemp(prefix="avatars_")
+    photos = _extract_images_from_zip(uf.stream, tmpdir)
+    if not photos:
+        return redir("/profile", err="В архиве не нашлось картинок (jpg/png/webp) или это не ZIP")
+
+    pause = max(0.0, _to_float(f.get("pause"), 4.0) or 4.0)
+    concurrency = max(1, min(len(accounts), _to_int(f.get("concurrency"), 6) or 6))
+    unique = f.get("unique") == "1"  # каждому своё фото (по кругу) или всем одно и то же
+
+    workers = []
+    for i, a in enumerate(accounts):
+        conn = store.get_connection(a.id)
+        if not conn:
+            continue
+        photo = photos[i % len(photos)] if unique else photos[0]
+        workers.append({"id": a.id, "label": a.label,
+                        "api_id": conn[0], "api_hash": conn[1],
+                        "ss": conn[2], "proxy": conn[3], "photo": photo})
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(workers))
+        mode = "каждому своё фото по кругу" if unique else "одно фото всем"
+        jobs.log(jid, f"Фоток в архиве: {len(photos)}. Аккаунтов: {len(workers)}. "
+                      f"Режим: {mode}. Одновременно: {concurrency}, пауза {pause:g}с.")
+        done = {"n": 0}
+
+        def log_cb(msg):
+            jobs.log(jid, msg)
+
+        def done_cb():
+            done["n"] += 1
+            jobs.set_progress(jid, done["n"], len(workers))
+
+        try:
+            res = asyncio.run(analytics.set_photos_parallel(
+                workers, pause=pause, concurrency=concurrency,
+                log_cb=log_cb, done_cb=done_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"ok": 0, "fail": len(workers)}
+        if jobs.is_cancelled(jid):
+            jobs.log(jid, "⛔ Остановлено.")
+        jobs.log(jid, f"Готово: обновлено {res.get('ok', 0)}, с ошибкой {res.get('fail', 0)}")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Обновление аватарок из архива", task, len(workers))
     return redirect(f"/job/{jid}/view")
 
 
@@ -454,6 +517,50 @@ def _make_ref_code(channel: str) -> str:
 
 def _sales_bot() -> str:
     return (store.get_setting("sales_bot_username") or "prowg_bot").lstrip("@")
+
+
+_IMG_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+_ZIP_MAX_FILES = 1000
+_ZIP_MAX_BYTES = 300 * 1024 * 1024  # 300 МБ суммарно
+
+
+def _extract_images_from_zip(file_storage, dest_dir):
+    """Безопасно достать картинки из загруженного ZIP (архив — недоверенные данные).
+
+    Защита от zip-slip и зип-бомб: берём только basename, только картинки,
+    с лимитами по числу файлов и суммарному размеру. Возвращает отсортированный
+    список путей.
+    """
+    import os
+    import zipfile
+
+    out = []
+    total = 0
+    try:
+        with zipfile.ZipFile(file_storage) as zf:
+            names = [n for n in zf.namelist() if not n.endswith("/")]
+            for n in names:
+                base = os.path.basename(n)
+                if not base or base.startswith(".") or "__MACOSX" in n:
+                    continue
+                if os.path.splitext(base)[1].lower() not in _IMG_EXT:
+                    continue
+                info = zf.getinfo(n)
+                if info.file_size <= 0 or info.file_size > 20 * 1024 * 1024:
+                    continue
+                total += info.file_size
+                if total > _ZIP_MAX_BYTES or len(out) >= _ZIP_MAX_FILES:
+                    break
+                # уникальное безопасное имя в нашей папке
+                safe = f"{len(out):03d}_{base}".replace("/", "_").replace("\\", "_")
+                dest = os.path.join(dest_dir, safe)
+                with zf.open(info) as src, open(dest, "wb") as dst:
+                    dst.write(src.read())
+                out.append(dest)
+    except zipfile.BadZipFile:
+        return []
+    out.sort()
+    return out
 
 
 @app.route("/accounts/check_selected", methods=["POST"])

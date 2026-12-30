@@ -42,5 +42,21 @@
     <div><button type="submit" onclick="return confirm('Применить оформление к {{ selected|length }} аккаунтам?')">Применить к {{ selected|length }} аккаунтам</button></div>
   </div>
 </form>
+
+<form method="post" action="/photos/apply" enctype="multipart/form-data">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+  <div class="card">
+    <h2>📸 Обновить аватарки из ZIP-архива</h2>
+    <p class="mut" style="font-size:13px">Закинь один ZIP с кучей фоток — панель раздаст их по аккаунтам и поставит каждому аватарку. Форматы: jpg, png, webp.</p>
+    <label>ZIP-архив с фотками</label>
+    <input name="photos_zip" type="file" accept=".zip,application/zip" required>
+    <label style="display:inline-flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="unique" value="1" checked style="width:auto"> каждому своё фото (по кругу); иначе одно и то же всем</label>
+    <div class="row">
+      <div><label>Пауза у каждого, сек</label><input name="pause" type="number" value="4" step="0.5"></div>
+      <div><label>Сколько аккаунтов одновременно</label><input name="concurrency" type="number" value="6" min="1"></div>
+    </div>
+    <div><button type="submit" onclick="return confirm('Обновить аватарки {{ selected|length }} аккаунтам из архива?')">Раздать фото и обновить аватарки</button></div>
+  </div>
+</form>
 {% endif %}
 {% endblock %}
