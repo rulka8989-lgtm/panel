@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "42"
+PANEL_VERSION = "43"
 
 
 def get_api_saved():
@@ -112,11 +112,22 @@ def settings_proxy_shared():
 
 @app.route("/scout", methods=["GET"])
 def scout_form():
-    found = store.list_found()
+    flt = request.args.get("status", "work")
+    allfound = store.list_found()
+    if flt == "all":
+        found = allfound
+    elif flt == "work":
+        found = [r for r in allfound if r["status"] not in ("подозрительный", "отказ")]
+    else:
+        found = [r for r in allfound if r["status"] == flt]
+    counts = {"all": len(allfound),
+              "work": sum(1 for r in allfound if r["status"] not in ("подозрительный", "отказ")),
+              "подозрительный": sum(1 for r in allfound if r["status"] == "подозрительный")}
     key = (store.get_setting("claude_api_key") or "").strip()
     key_mask = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("задан" if key else "")
     return render_template("scout.html", active="scout",
                            accounts=store.list_accounts(), found=found,
+                           flt=flt, counts=counts,
                            bot_username=_sales_bot(),
                            ai_on=bool(key), ai_key_mask=key_mask,
                            ai_model=(store.get_setting("claude_model") or ai.DEFAULT_MODEL),
@@ -281,8 +292,16 @@ def scout_deep():
         except Exception as e:  # noqa: BLE001
             jobs.log(jid, f"Ошибка: {e}")
             res = {"checked": 0, "suspicious": 0}
-        jobs.log(jid, f"Готово: проверено {res.get('checked', 0)}, подозрительных/накрученных {res.get('suspicious', 0)}")
-        jobs.finish(jid, result=res)
+        # автоотсев: низкое здоровье (<40) -> в «подозрительный»
+        filtered = 0
+        for r in store.list_found():
+            if r.get("health_score") is not None and r["health_score"] < 40 \
+                    and r["status"] in ("new", "интересно"):
+                store.set_found_status(r["id"], "подозрительный")
+                filtered += 1
+        jobs.log(jid, f"Готово: проверено {res.get('checked', 0)}. "
+                      f"Отсеяно в «подозрительные»: {filtered}. Остались нормальные каналы.")
+        jobs.finish(jid, result={**res, "filtered": filtered})
 
     jid = jobs.run_bg("Проверка на накрутку", task, len(usernames))
     return redirect(f"/job/{jid}/view")

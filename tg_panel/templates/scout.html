@@ -43,6 +43,11 @@
 <div class="card">
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
     <h2 style="margin:0">Найденные площадки ({{ found|length }})</h2>
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='work' else '' }}" href="/scout?status=work">Рабочие ({{ counts.work }})</a>
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='подозрительный' else '' }}" href="/scout?status=подозрительный">⚠ Подозрительные ({{ counts['подозрительный'] }})</a>
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='all' else '' }}" href="/scout?status=all">Все ({{ counts.all }})</a>
+    </div>
     {% if found %}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <form method="post" action="/scout/deep" style="margin:0"><button class="sm" type="submit" title="проверить реальные просмотры — живой канал или боты">🔬 Проверить на накрутку (все)</button></form>
@@ -80,7 +85,7 @@
         <form method="post" action="/scout/status" style="margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
           <select name="status" onchange="this.form.submit()">
-            {% for s in ['new','интересно','позже','отказ','deal'] %}
+            {% for s in ['new','интересно','позже','подозрительный','отказ','deal'] %}
             <option value="{{ s }}" {{ 'selected' if r.status==s }}>{{ s }}</option>{% endfor %}
           </select>
         </form>
