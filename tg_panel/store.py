@@ -69,6 +69,10 @@ _MIGRATIONS = {
     "found_channels": {
         "ai_score": "INTEGER",
         "ai_note": "TEXT",
+        "avg_views": "INTEGER",
+        "reach": "REAL",
+        "verdict": "TEXT",
+        "health_score": "INTEGER",
     },
 }
 
@@ -532,6 +536,14 @@ class Store:
         with self._conn() as c:
             c.execute("UPDATE found_channels SET ai_score=?, ai_note=? WHERE username=?",
                       (score, note, username))
+
+    def set_found_health(self, username: str, avg_views=None, reach=None,
+                         subscribers=None, verdict=None, health_score=None) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE found_channels SET avg_views=?, reach=?,"
+                      " subscribers=COALESCE(?,subscribers), verdict=?, health_score=?"
+                      " WHERE username=?",
+                      (avg_views, reach, subscribers, verdict, health_score, username))
 
     def get_found(self, rec_id: int) -> dict | None:
         with self._conn() as c:

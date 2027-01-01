@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "40"
+PANEL_VERSION = "41"
 
 
 def get_api_saved():
@@ -235,6 +235,56 @@ def scout_run():
         jobs.finish(jid, result=res)
 
     jid = jobs.run_bg("Поиск площадок (агент)", task, len(keywords))
+    return redirect(f"/job/{jid}/view")
+
+
+@app.route("/scout/deep", methods=["POST"])
+def scout_deep():
+    """Глубокая проверка найденных каналов на живой/накрутку (по реальным просмотрам)."""
+    only_id = _to_int(request.form.get("id"))
+    if only_id:
+        rec = store.get_found(only_id)
+        rows = [rec] if rec else []
+    else:
+        rows = store.list_found(status="new")
+    usernames = [r["username"] for r in rows if r.get("username")][:30]
+    if not usernames:
+        return redir("/scout", err="Нечего проверять")
+    allacc = store.list_accounts()
+    cand_accounts = [a for a in allacc if a.status == "ready"] or allacc
+    candidates = []
+    for a in cand_accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            candidates.append({"id": a.id, "label": a.label,
+                               "api_id": conn[0], "api_hash": conn[1],
+                               "ss": conn[2], "proxy": conn[3]})
+    if not candidates:
+        return redir("/scout", err="Нет живого аккаунта для анализа")
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(usernames))
+        jobs.log(jid, f"Глубокая проверка {len(usernames)} каналов на живость/накрутку "
+                      "(смотрю реальные просмотры против подписчиков)…")
+
+        def log_cb(m):
+            jobs.log(jid, m)
+
+        def progress_cb(n, t):
+            jobs.set_progress(jid, n, t)
+
+        try:
+            res = asyncio.run(analytics.deep_check_channels(
+                candidates, usernames, store=store,
+                log_cb=log_cb, progress_cb=progress_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"checked": 0, "suspicious": 0}
+        jobs.log(jid, f"Готово: проверено {res.get('checked', 0)}, подозрительных/накрученных {res.get('suspicious', 0)}")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Проверка на накрутку", task, len(usernames))
     return redirect(f"/job/{jid}/view")
 
 

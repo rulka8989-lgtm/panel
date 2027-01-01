@@ -44,20 +44,30 @@
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
     <h2 style="margin:0">Найденные площадки ({{ found|length }})</h2>
     {% if found %}
-    <form method="post" action="/scout/delete" onsubmit="return confirm('Очистить весь список найденного?')" style="margin:0">
-      <input type="hidden" name="all" value="1"><button class="ghost sm" type="submit">Очистить список</button>
-    </form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <form method="post" action="/scout/deep" style="margin:0"><button class="sm" type="submit" title="проверить реальные просмотры — живой канал или боты">🔬 Проверить на накрутку (все)</button></form>
+      <form method="post" action="/scout/delete" onsubmit="return confirm('Очистить весь список найденного?')" style="margin:0">
+        <input type="hidden" name="all" value="1"><button class="ghost sm" type="submit">Очистить список</button>
+      </form>
+    </div>
     {% endif %}
   </div>
   {% if found %}
   <table>
-    <tr><th>Канал</th><th>Тип</th><th>Подписчики</th><th>🤖 ИИ</th><th>Реклама</th><th>Нашёлся по</th><th>Статус</th><th></th></tr>
+    <tr><th>Канал</th><th>Подписчики</th><th>🔬 Живой / накрутка</th><th>Охват</th><th>🤖 ИИ</th><th>Реклама</th><th>Статус</th><th></th></tr>
     {% for r in found %}
     <tr>
       <td><a href="https://t.me/{{ r.username }}" target="_blank">@{{ r.username }}</a>
-        {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }}</div>{% endif %}</td>
-      <td>{{ r.kind or '—' }}</td>
+        {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }} · {{ r.kind or '' }}</div>{% endif %}</td>
       <td>{{ r.subscribers or '—' }}</td>
+      <td>
+        {% if r.health_score is not none %}
+        {% set hc = 'ok' if r.health_score>=60 else ('new' if r.health_score>=40 else 'bad') %}
+        <span class="pill {{ hc }}">{{ r.health_score }}</span>
+        {% if r.verdict %}<div class="mut" style="font-size:11px">{{ r.verdict }}</div>{% endif %}
+        {% else %}<span class="mut" style="font-size:11px">не проверен</span>{% endif %}
+      </td>
+      <td>{% if r.reach is not none %}{{ r.reach }}%{% else %}<span class="mut">—</span>{% endif %}</td>
       <td>
         {% if r.ai_score is not none %}
         {% set cls = 'ok' if r.ai_score>=70 else ('new' if r.ai_score>=50 else 'bad') %}
@@ -66,7 +76,6 @@
         {% else %}<span class="mut">—</span>{% endif %}
       </td>
       <td>{% if r.ad_contact %}<span class="mut" style="font-size:12px">{{ r.ad_contact }}</span>{% else %}<span class="mut">—</span>{% endif %}</td>
-      <td class="mut" style="font-size:12px">{{ r.query or '' }}</td>
       <td>
         <form method="post" action="/scout/status" style="margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
@@ -77,6 +86,10 @@
         </form>
       </td>
       <td style="white-space:nowrap">
+        <form method="post" action="/scout/deep" style="display:inline;margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <button class="btn sm ghost" type="submit" title="проверить на накрутку">🔬</button>
+        </form>
         <form method="post" action="/analyze" style="display:inline;margin:0">
           <input type="hidden" name="chat" value="@{{ r.username }}">
           <input type="hidden" name="account_id" value="auto">

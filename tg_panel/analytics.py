@@ -101,6 +101,14 @@ async def analyze_chat(
     app = _client(api_id, api_hash, session_string, proxy)
     await app.start()
     try:
+        return await _analyze_on(app, chat, limit, tz_offset_hours)
+    finally:
+        await app.stop()
+
+
+async def _analyze_on(app, chat, limit=300, tz_offset_hours=0) -> ChatStats:
+    """Сбор статистики по одному чату на УЖЕ запущенном клиенте."""
+    if True:
         info = await app.get_chat(chat)
 
         subscribers = getattr(info, "members_count", None)
@@ -189,8 +197,6 @@ async def analyze_chat(
             content_mix=content_mix,
             top_hours_local=top_hours_local,
         )
-    finally:
-        await app.stop()
 
 
 async def list_dialogs(
@@ -654,6 +660,113 @@ async def discover_channels(candidates, keywords,
         except Exception:  # noqa: BLE001
             pass
     result["seen"] = len(result["seen"])
+    return result
+
+
+def health_verdict(stats) -> dict:
+    """Оценка «живой / накрученный» по реальным цифрам.
+
+    Главный маркер — охват (avg_views / subscribers). Подписчиков легко накрутить,
+    а живые просмотры — почти нет. Возвращает {score 0-100, label, reach, avg_views}.
+    """
+    d = stats if isinstance(stats, dict) else stats.to_dict()
+    subs = d.get("subscribers") or 0
+    av = d.get("avg_views")
+    med = d.get("median_views")
+    reach = d.get("err_percent")
+    ppd = d.get("posts_per_day")
+    posts = d.get("analyzed_posts") or 0
+
+    if posts == 0:
+        return {"score": 0, "label": "нет постов / закрыт", "reach": None, "avg_views": None}
+    if av is None or reach is None:
+        return {"score": 20, "label": "просмотры скрыты — нельзя оценить", "reach": None, "avg_views": av}
+
+    if reach >= 25:
+        score, label = 92, "живой · сильная вовлечённость"
+    elif reach >= 12:
+        score, label = 78, "живой"
+    elif reach >= 7:
+        score, label = 55, "средний охват"
+    elif reach >= 4:
+        score, label = 33, "слабый охват · подозрительно"
+    else:
+        score, label = 14, "⚠ вероятно накручен (мало просмотров)"
+
+    notes = []
+    # неровные просмотры — возможны закупы/боты всплесками
+    if av and med and med < av * 0.4:
+        notes.append("неровные просмотры")
+        score = max(5, score - 10)
+    # почти не постит — заброшен
+    if ppd is not None and ppd < 0.1:
+        notes.append("редко постит")
+        score = max(5, score - 10)
+    if subs and reach is not None and subs >= 20000 and reach < 5:
+        notes.append("много подписчиков, но почти нет просмотров — классика накрутки")
+
+    full = label + ((" · " + ", ".join(notes)) if notes else "")
+    return {"score": score, "label": full, "reach": reach, "avg_views": av,
+            "subscribers": subs, "posts_per_day": ppd}
+
+
+async def deep_check_channels(candidates, usernames, limit=120, tz=0, store=None,
+                              log_cb=None, progress_cb=None, cancel_cb=None) -> dict:
+    """Глубокая проверка списка каналов на «живой/накрутка» одним живым аккаунтом."""
+    def log(m):
+        if log_cb:
+            log_cb(m)
+
+    result = {"checked": 0, "suspicious": 0}
+    # берём первый аккаунт, который может читать
+    app = None
+    for w in candidates:
+        a = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+        try:
+            await a.start()
+            await a.get_me()
+            app = a
+            log(f"✓ Анализирую аккаунтом {w['label']}")
+            break
+        except Exception as e:  # noqa: BLE001
+            log(f"⤼ {w['label']}: не подходит ({str(e)[:40]})")
+            try:
+                await a.stop()
+            except Exception:  # noqa: BLE001
+                pass
+    if app is None:
+        log("Нет живого аккаунта для анализа.")
+        return result
+    try:
+        for i, uname in enumerate(usernames):
+            if cancel_cb and cancel_cb():
+                log("⛔ Остановлено.")
+                break
+            log(f"🔬 @{uname}: читаю последние посты…")
+            try:
+                stats = await _analyze_on(app, "@" + uname, limit=limit, tz_offset_hours=tz)
+                v = health_verdict(stats)
+                if store is not None:
+                    store.set_found_health(
+                        uname, avg_views=int(v["avg_views"]) if v.get("avg_views") else None,
+                        reach=v.get("reach"), subscribers=stats.subscribers,
+                        verdict=v["label"], health_score=v["score"])
+                result["checked"] += 1
+                if v["score"] < 40:
+                    result["suspicious"] += 1
+                rtxt = f"{v['reach']}%" if v.get("reach") is not None else "—"
+                log(f"   @{uname}: {v['label']} · охват {rtxt} · "
+                    f"{v.get('avg_views') or '—'} просм / {stats.subscribers or '—'} подп")
+            except Exception as e:  # noqa: BLE001
+                log(f"   @{uname}: не удалось — {str(e)[:50]}")
+            if progress_cb:
+                progress_cb(i + 1, len(usernames))
+            await asyncio.sleep(0.5)
+    finally:
+        try:
+            await app.stop()
+        except Exception:  # noqa: BLE001
+            pass
     return result
 
 
