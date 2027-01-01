@@ -66,6 +66,10 @@ _MIGRATIONS = {
         "revenue": "REAL NOT NULL DEFAULT 0",
         "placed_at": "REAL",
     },
+    "found_channels": {
+        "ai_score": "INTEGER",
+        "ai_note": "TEXT",
+    },
 }
 
 
@@ -523,6 +527,11 @@ class Store:
     def set_found_status(self, rec_id: int, status: str) -> None:
         with self._conn() as c:
             c.execute("UPDATE found_channels SET status=? WHERE id=?", (status, rec_id))
+
+    def set_found_ai(self, username: str, score: int | None, note: str | None) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE found_channels SET ai_score=?, ai_note=? WHERE username=?",
+                      (score, note, username))
 
     def get_found(self, rec_id: int) -> dict | None:
         with self._conn() as c:

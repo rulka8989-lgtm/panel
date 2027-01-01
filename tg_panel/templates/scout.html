@@ -5,10 +5,27 @@
 <p class="sub">Задаёшь задание — аккаунт ищет каналы и чаты по теме, собирает подписчиков и контакт по рекламе, складывает в список. Дальше ты решаешь, куда заходить. Это поиск и анализ, не рассылка.</p>
 
 <div class="card">
+  <h2>🤖 ИИ-режим (Claude API)</h2>
+  <p class="mut" style="font-size:13px">С твоим ключом Claude агент сам придумывает поисковые запросы из задачи и оценивает найденные каналы (0–100 + заметка). Без ключа работает обычный поиск по словам. Ключ хранится в настройках панели.</p>
+  <form method="post" action="/settings/ai" class="toolbar" style="gap:8px;flex-wrap:wrap">
+    <input name="claude_api_key" placeholder="{% if ai_on %}ключ задан ({{ ai_key_mask }}) — вставь новый, чтобы заменить{% else %}sk-ant-…{% endif %}" style="width:320px;font-family:Consolas,monospace">
+    <input name="claude_model" value="{{ ai_model }}" title="модель" style="width:170px">
+    <button class="sm" type="submit">Сохранить</button>
+    {% if ai_on %}<button class="ghost sm" type="submit" formaction="/settings/ai" name="clear" value="1" onclick="return confirm('Удалить ключ и выключить ИИ?')">Удалить ключ</button>{% endif %}
+    <span class="mut" style="font-size:12px">{{ '🟢 ИИ подключён' if ai_on else '⚪ ИИ выключен' }}</span>
+  </form>
+</div>
+
+<div class="card">
   <h2>Задание агенту</h2>
   <form method="post" action="/scout/run">
-    <label>Ключевые слова / темы — по одному в строке</label>
-    <textarea name="keywords" style="min-height:120px" placeholder="vpn&#10;обход блокировок&#10;прокси&#10;анонимность&#10;крипта новости" required></textarea>
+    {% if ai_on %}
+    <label>🤖 Задача агенту (свободным текстом — ИИ сам подберёт запросы)</label>
+    <textarea name="brief" style="min-height:70px" placeholder="найди активные каналы про VPN и обход блокировок для аудитории РФ, 5–100к подписчиков"></textarea>
+    <label style="display:inline-flex;align-items:center;gap:8px;margin:6px 0"><input type="checkbox" name="ai_mode" value="1" checked style="width:auto"> использовать ИИ (подбор запросов + оценка каналов)</label>
+    {% endif %}
+    <label>Ключевые слова / темы — по одному в строке{% if ai_on %} (можно оставить пустым, если задал текст выше){% endif %}</label>
+    <textarea name="keywords" style="min-height:100px" placeholder="vpn&#10;обход блокировок&#10;прокси&#10;анонимность&#10;крипта новости"></textarea>
     <div class="row3">
       <div><label>Искать от кого (аккаунт)</label>
         <select name="account_id">
@@ -34,13 +51,20 @@
   </div>
   {% if found %}
   <table>
-    <tr><th>Канал</th><th>Тип</th><th>Подписчики</th><th>Реклама</th><th>Нашёлся по</th><th>Статус</th><th></th></tr>
+    <tr><th>Канал</th><th>Тип</th><th>Подписчики</th><th>🤖 ИИ</th><th>Реклама</th><th>Нашёлся по</th><th>Статус</th><th></th></tr>
     {% for r in found %}
     <tr>
       <td><a href="https://t.me/{{ r.username }}" target="_blank">@{{ r.username }}</a>
         {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }}</div>{% endif %}</td>
       <td>{{ r.kind or '—' }}</td>
       <td>{{ r.subscribers or '—' }}</td>
+      <td>
+        {% if r.ai_score is not none %}
+        {% set cls = 'ok' if r.ai_score>=70 else ('new' if r.ai_score>=50 else 'bad') %}
+        <span class="pill {{ cls }}">{{ r.ai_score }}</span>
+        {% if r.ai_note %}<div class="mut" style="font-size:11px">{{ r.ai_note }}</div>{% endif %}
+        {% else %}<span class="mut">—</span>{% endif %}
+      </td>
       <td>{% if r.ad_contact %}<span class="mut" style="font-size:12px">{{ r.ad_contact }}</span>{% else %}<span class="mut">—</span>{% endif %}</td>
       <td class="mut" style="font-size:12px">{{ r.query or '' }}</td>
       <td>

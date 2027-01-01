@@ -23,13 +23,13 @@ from urllib.parse import urlencode
 
 from flask import Flask, redirect, render_template, request
 
-from . import analytics, converter, jobs
+from . import ai, analytics, converter, jobs
 from .store import Store
 
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "38"
+PANEL_VERSION = "39"
 
 
 def get_api_saved():
@@ -113,19 +113,42 @@ def settings_proxy_shared():
 @app.route("/scout", methods=["GET"])
 def scout_form():
     found = store.list_found()
+    key = (store.get_setting("claude_api_key") or "").strip()
+    key_mask = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("задан" if key else "")
     return render_template("scout.html", active="scout",
                            accounts=store.list_accounts(), found=found,
                            bot_username=_sales_bot(),
+                           ai_on=bool(key), ai_key_mask=key_mask,
+                           ai_model=(store.get_setting("claude_model") or ai.DEFAULT_MODEL),
                            msg=request.args.get("msg", ""),
                            err=request.args.get("err", ""))
+
+
+@app.route("/settings/ai", methods=["POST"])
+def settings_ai():
+    f = request.form
+    if f.get("clear") == "1":
+        store.set_setting("claude_api_key", "")
+        return redir("/scout", msg="Ключ Claude удалён — ИИ-режим выключен")
+    key = (f.get("claude_api_key") or "").strip()
+    model = (f.get("claude_model") or "").strip()
+    if key:
+        store.set_setting("claude_api_key", key)
+    if model:
+        store.set_setting("claude_model", model)
+    return redir("/scout", msg="Настройки ИИ сохранены")
 
 
 @app.route("/scout/run", methods=["POST"])
 def scout_run():
     f = request.form
+    ai_mode = f.get("ai_mode") == "1" and ai.available(store)
+    brief = (f.get("brief") or "").strip()
     keywords = [x.strip() for x in (f.get("keywords") or "").splitlines() if x.strip()]
-    if not keywords:
-        return redir("/scout", err="Задай хотя бы одно ключевое слово")
+    if ai_mode and brief:
+        keywords = keywords  # запросы допридумает ИИ ниже (может быть пусто)
+    elif not keywords:
+        return redir("/scout", err="Задай ключевые слова (или включи ИИ-режим и опиши задачу)")
     keywords = keywords[:40]
     min_subs = max(0, _to_int(f.get("min_subs"), 0) or 0)
     per_kw = max(1, min(50, _to_int(f.get("per_kw"), 20) or 20))
@@ -150,25 +173,63 @@ def scout_run():
         return redir("/scout", err="Нет аккаунтов для поиска")
 
     def task(jid):
-        jobs.set_progress(jid, 0, len(keywords))
-        jobs.log(jid, f"Агент ищет площадки по {len(keywords)} запросам. Мин. подписчиков: {min_subs}. "
-                      f"Кандидатов-аккаунтов: {len(candidates)}.")
-
         def log_cb(m):
             jobs.log(jid, m)
 
         def progress_cb(n, t):
             jobs.set_progress(jid, n, t)
 
+        kws = list(keywords)
+        # ИИ придумывает поисковые запросы из свободной задачи
+        if ai_mode and brief:
+            jobs.log(jid, "🤖 ИИ придумывает поисковые запросы из задачи…")
+            try:
+                gen = ai.expand_keywords(store, brief, n=12)
+                if gen:
+                    jobs.log(jid, "🤖 Запросы: " + ", ".join(gen))
+                    # объединяем с тем, что вписал пользователь
+                    seen = set()
+                    kws = [k for k in (kws + gen) if not (k.lower() in seen or seen.add(k.lower()))]
+            except ai.AIUnavailable as e:
+                jobs.log(jid, f"⚠ ИИ недоступен ({e}) — ищу по введённым словам.")
+            except Exception as e:  # noqa: BLE001
+                jobs.log(jid, f"⚠ ИИ не дал запросы ({str(e)[:60]}) — ищу по введённым словам.")
+        kws = kws[:40]
+        if not kws:
+            jobs.log(jid, "Нет поисковых запросов.")
+            jobs.finish(jid, result={"found": 0, "new": 0})
+            return
+
+        jobs.set_progress(jid, 0, len(kws))
+        jobs.log(jid, f"Агент ищет площадки по {len(kws)} запросам. Мин. подписчиков: {min_subs}. "
+                      f"Кандидатов-аккаунтов: {len(candidates)}.")
         try:
             res = asyncio.run(analytics.discover_channels(
-                candidates, keywords,
+                candidates, kws,
                 min_subs=min_subs, per_kw=per_kw, store=store,
                 log_cb=log_cb, progress_cb=progress_cb,
                 cancel_cb=lambda: jobs.is_cancelled(jid)))
         except Exception as e:  # noqa: BLE001
             jobs.log(jid, f"Ошибка: {e}")
             res = {"found": 0, "new": 0}
+
+        # ИИ оценивает найденные каналы под задачу
+        if ai_mode and res.get("found", 0) and not jobs.is_cancelled(jid):
+            jobs.log(jid, "🤖 ИИ оценивает найденные каналы…")
+            try:
+                rows = store.list_found(status="new")
+                chans = [{"username": r["username"], "title": r["title"],
+                          "subscribers": r["subscribers"],
+                          "description": r.get("ad_contact")} for r in rows]
+                scores = ai.score_channels(store, brief or ", ".join(kws), chans)
+                for uname, sc in scores.items():
+                    store.set_found_ai(uname, sc.get("score"), sc.get("note"))
+                jobs.log(jid, f"🤖 Оценено каналов: {len(scores)}")
+            except ai.AIUnavailable as e:
+                jobs.log(jid, f"⚠ ИИ-оценка недоступна ({e}).")
+            except Exception as e:  # noqa: BLE001
+                jobs.log(jid, f"⚠ ИИ-оценка не удалась ({str(e)[:60]}).")
+
         jobs.log(jid, f"Готово: найдено {res.get('found', 0)} (новых {res.get('new', 0)}). "
                       f"Открой раздел «Агент-разведчик», чтобы разобрать список.")
         jobs.finish(jid, result=res)
