@@ -102,6 +102,10 @@
           <input type="hidden" name="tz_offset_hours" value="-7">
           <button class="btn sm ghost" type="submit" title="анализ охвата/ER">анализ</button>
         </form>
+        <form method="post" action="/scout/contact" style="display:inline;margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <button class="btn sm ghost" type="submit" title="прислать мне в бот контакт админа + готовый черновик">✉ менеджер</button>
+        </form>
         <form method="post" action="/scout/to_deal" style="display:inline;margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
           <button class="btn sm" type="submit" title="в трекер закупки">в трекер</button>

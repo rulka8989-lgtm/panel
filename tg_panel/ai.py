@@ -89,6 +89,22 @@ def expand_keywords(store, brief: str, n: int = 12) -> list:
     return out[:n]
 
 
+def draft_outreach(store, channel: dict, about: str = "") -> str:
+    """Черновик сообщения админу канала по рекламе (персональный, вежливый)."""
+    name = channel.get("username") or channel.get("title") or "канал"
+    subs = channel.get("subscribers")
+    topic = about or "VPN-сервис (быстрый доступ без ограничений)"
+    prompt = (
+        "Напиши короткое вежливое сообщение админу Telegram-канала с запросом о "
+        "покупке рекламы. От лица рекламодателя, который продвигает: " + topic + ". "
+        f"Канал: @{str(name).lstrip('@')}"
+        + (f", ~{subs} подписчиков" if subs else "") + ". "
+        "Спроси стоимость рекламного поста, форматы и свободные даты. 2–4 предложения, "
+        "по-русски, без воды и без смайлов-переспама. Верни только текст сообщения."
+    )
+    return _call(store, prompt, max_tokens=400).strip()
+
+
 def score_channels(store, brief: str, channels: list) -> dict:
     """Оценить каналы под задачу. channels: [{username,title,subscribers,description}].
 

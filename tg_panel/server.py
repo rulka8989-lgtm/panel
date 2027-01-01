@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "43"
+PANEL_VERSION = "44"
 
 
 def get_api_saved():
@@ -305,6 +305,34 @@ def scout_deep():
 
     jid = jobs.run_bg("Проверка на накрутку", task, len(usernames))
     return redirect(f"/job/{jid}/view")
+
+
+@app.route("/scout/contact", methods=["POST"])
+def scout_contact():
+    """Связь с админом канала: готовит черновик и шлёт владельцу в бот (ты отправляешь сам)."""
+    rec = store.get_found(_to_int(request.form.get("id")))
+    if not rec:
+        return redir("/scout", err="Канал не найден")
+    contact = (rec.get("ad_contact") or "").lstrip("@")
+    manager_link = f"https://t.me/{contact}" if contact else f"https://t.me/{rec['username']}"
+    draft = _outreach_draft(rec)
+    health = ""
+    if rec.get("health_score") is not None:
+        health = f", здоровье {rec['health_score']} ({rec.get('verdict') or ''})"
+    msg = (
+        "✉ Связь по рекламе\n"
+        f"Канал: @{rec['username']}"
+        + (f" · {rec['subscribers']} подп." if rec.get("subscribers") else "")
+        + health + "\n"
+        f"Контакт админа: {manager_link}\n"
+        + ("(в описании канала контакт не нашёлся — ссылка на сам канал)\n" if not contact else "")
+        + "\nЧерновик (скопируй и отправь сам):\n— — —\n" + draft
+    )
+    ok, err = _bot_notify(msg)
+    store.set_found_status(rec["id"], "интересно")
+    if ok:
+        return redir("/scout", msg=f"Отправил в бот: контакт @{rec['username']} и черновик. Открой Telegram.")
+    return redir("/scout", err=f"Бот не отправил ({err}). Контакт: {manager_link}")
 
 
 @app.route("/scout/status", methods=["POST"])
@@ -956,6 +984,44 @@ def _make_ref_code(channel: str) -> str:
 
 def _sales_bot() -> str:
     return (store.get_setting("sales_bot_username") or "prowg_bot").lstrip("@")
+
+
+def _bot_notify(text: str) -> tuple[bool, str]:
+    """Отправить сообщение владельцу через панельный бот (Bot API)."""
+    import requests
+    token = (store.get_setting("bot_token") or "").strip()
+    owner = (store.get_setting("bot_owner_id") or "").strip()
+    if not token or not owner:
+        return False, "Не настроен бот (токен/owner) в разделе добавления аккаунтов"
+    try:
+        r = requests.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": owner, "text": text, "disable_web_page_preview": True},
+            timeout=20)
+        if r.status_code == 200 and r.json().get("ok"):
+            return True, ""
+        detail = ""
+        try:
+            detail = r.json().get("description", "")
+        except Exception:  # noqa: BLE001
+            detail = r.text[:150]
+        return False, f"Telegram: {detail[:150]}"
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:150]
+
+
+def _outreach_draft(rec: dict) -> str:
+    """Черновик сообщения админу: ИИ, если есть ключ; иначе шаблон."""
+    if ai.available(store):
+        try:
+            return ai.draft_outreach(store, {
+                "username": rec.get("username"), "title": rec.get("title"),
+                "subscribers": rec.get("subscribers")})
+        except Exception:  # noqa: BLE001
+            pass
+    return ("Здравствуйте! Интересует реклама в вашем канале "
+            f"@{rec.get('username')}. Подскажите, пожалуйста, стоимость "
+            "рекламного поста, доступные форматы и свободные даты? Спасибо!")
 
 
 def _proxy_to_str(p) -> str:
