@@ -14,6 +14,16 @@
 </div>
 {% if kpi.best %}<p class="mut">🏆 Лучшая площадка по ROI: <b>{{ kpi.best.channel }}</b> ({{ kpi.best.roi }}%)</p>{% endif %}
 
+{% if reminders %}
+<div class="card" style="border-color:#f59e0b;background:#1f1b12">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <b>🔔 Напоминания ({{ reminders|length }})</b>
+    <form method="post" action="/deals/remind" style="margin:0"><button class="sm" type="submit">Отправить в бот</button></form>
+  </div>
+  <ul style="margin:8px 0 0">{% for r in reminders %}<li class="mut" style="font-size:13px">{{ r }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
 <details class="add">
   <summary>➕ Добавить площадку</summary>
   <div class="card">

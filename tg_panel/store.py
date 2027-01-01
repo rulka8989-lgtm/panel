@@ -422,6 +422,22 @@ class Store:
             c.execute(f"UPDATE ad_deals SET {cols} WHERE id=?",
                       (*fields.values(), deal_id))
 
+    def due_reminders(self, days_no_reply: float = 3, days_measure: float = 2) -> list:
+        """Сделки, требующие действия: нет ответа от админа / пора замерить результат."""
+        now = time.time()
+        out = []
+        for d in self.list_deals():
+            if d.status in ("написал", "договор"):
+                age = (now - (d.created_at or now)) / 86400
+                if age >= days_no_reply:
+                    out.append(f"⏳ {d.channel}: написал ~{int(age)}д назад, ответа/движения нет — напомни админу")
+            elif d.status in ("оплачено", "вышло"):
+                base = d.placed_at or d.created_at or now
+                age = (now - base) / 86400
+                if (d.signups or 0) == 0 and age >= days_measure:
+                    out.append(f"📊 {d.channel}: реклама вышла ~{int(age)}д назад — впиши подписки/выручку в трекер")
+        return out
+
     def inc_signup(self, ref_code: str, n: int = 1) -> bool:
         with self._conn() as c:
             cur = c.execute(

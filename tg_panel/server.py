@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "49"
+PANEL_VERSION = "50"
 
 
 def get_api_saved():
@@ -1616,6 +1616,7 @@ def deals():
     }
     return render_template("deals.html", active="deals", rows=rows, kpi=kpi,
                            bot_username=_sales_bot(),
+                           reminders=store.due_reminders(),
                            msg=request.args.get("msg", ""),
                            err=request.args.get("err", ""))
 
@@ -1753,6 +1754,18 @@ def deals_update():
 def deals_delete():
     store.delete_deal(_to_int(request.form.get("deal_id")))
     return redir("/deals", msg="Удалено")
+
+
+@app.route("/deals/remind", methods=["POST"])
+def deals_remind():
+    rem = store.due_reminders()
+    if not rem:
+        return redir("/deals", msg="Напоминаний нет — все сделки в порядке")
+    text = "🔔 Напоминания по закупке:\n\n" + "\n".join(rem)
+    ok, err = _bot_notify(text)
+    if ok:
+        return redir("/deals", msg=f"Отправил {len(rem)} напоминаний в бот")
+    return redir("/deals", err=f"Бот не отправил ({err}). Напоминаний: {len(rem)}")
 
 
 @app.route("/settings/sales_bot", methods=["POST"])

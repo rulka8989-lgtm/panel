@@ -214,10 +214,28 @@ def main():
             except Exception as e:  # noqa: BLE001
                 print("[bot] backup error:", e)
 
+    async def reminders_loop():
+        import datetime
+        while True:
+            now = datetime.datetime.now()
+            target = now.replace(hour=11, minute=0, second=0, microsecond=0)
+            if target <= now:
+                target += datetime.timedelta(days=1)
+            await asyncio.sleep(max(60, (target - now).total_seconds()))
+            try:
+                owner = _owner()
+                rem = store.due_reminders()
+                if owner and rem:
+                    await app.send_message(
+                        owner, "🔔 Напоминания по закупке:\n\n" + "\n".join(rem))
+            except Exception as e:  # noqa: BLE001
+                print("[bot] reminders error:", e)
+
     async def runner():
         await app.start()
         asyncio.create_task(backup_loop())
-        print("[bot] запущен (ежевечерний бэкап включён)", flush=True)
+        asyncio.create_task(reminders_loop())
+        print("[bot] запущен (бэкап + напоминания включены)", flush=True)
         await asyncio.Event().wait()  # работаем, пока процесс жив
 
     try:
