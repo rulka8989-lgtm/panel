@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "48"
+PANEL_VERSION = "49"
 
 
 def get_api_saved():
@@ -1618,6 +1618,48 @@ def deals():
                            bot_username=_sales_bot(),
                            msg=request.args.get("msg", ""),
                            err=request.args.get("err", ""))
+
+
+_AD_TEMPLATES = {
+    "YouTube / Instagram (доступ)": [
+        "📺 YouTube тормозит и не грузит? Врубай быстрый VPN — смотри без лагов и рекламы.\nЗаходи → @{bot}",
+        "📸 Instagram и любимые сервисы снова работают. Быстро, без ограничений.\nПодключайся → @{bot}",
+    ],
+    "Крипта / трейдинг": [
+        "💸 Биржи и кошельки открываются отовсюду. Стабильный VPN для трейдинга без сбоев.\n@{bot}",
+        "🔐 Торгуй спокойно: доступ к биржам + приватность. Проверь скорость сам.\n@{bot}",
+    ],
+    "Игры": [
+        "🎮 Пинг скачет, регион блокирует? VPN для игр — низкий пинг и доступ куда угодно.\n@{bot}",
+        "🕹 Зайди в любой регион и играй без тормозов. Быстрый VPN.\n@{bot}",
+    ],
+    "Общий / свобода": [
+        "🌍 Интернет без границ и тормозов. Один клик — и доступ ко всему.\n@{bot}",
+        "⚡️ Быстрый VPN без ограничений. Попробуй — первый доступ за секунды.\n@{bot}",
+    ],
+}
+
+
+@app.route("/creatives", methods=["GET", "POST"])
+def creatives_page():
+    bot = _sales_bot()
+    templates = {cat: [t.format(bot=bot) for t in arr] for cat, arr in _AD_TEMPLATES.items()}
+    generated, gen_err = [], ""
+    audience = ""
+    if request.method == "POST":
+        audience = (request.form.get("audience") or "").strip()
+        if not ai.available(store):
+            gen_err = "Для генерации подключи ключ Claude в разделе «Агент-разведчик»."
+        elif not audience:
+            gen_err = "Опиши аудиторию/боль."
+        else:
+            try:
+                generated = ai.draft_ad(store, audience, bot)
+            except Exception as e:  # noqa: BLE001
+                gen_err = f"ИИ не сгенерировал: {str(e)[:100]}"
+    return render_template("creatives.html", active="creatives", templates=templates,
+                           generated=generated, gen_err=gen_err, audience=audience,
+                           ai_on=ai.available(store), bot=bot)
 
 
 @app.route("/money")

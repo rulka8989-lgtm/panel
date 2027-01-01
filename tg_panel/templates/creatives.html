@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Креативы — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Рекламные креативы</h1>
+<p class="sub">Готовые тексты под разные боли аудитории + генерация ИИ под конкретный канал. Жми «копир.» и вставляй в рекламный пост.</p>
+
+<div class="card">
+  <h2>🤖 Сгенерировать под аудиторию</h2>
+  {% if ai_on %}
+  <form method="post" action="/creatives">
+    <label>Опиши аудиторию / канал / боль</label>
+    <input name="audience" value="{{ audience }}" placeholder="напр. геймеры, играют в зарубежные игры, бесит пинг и блокировки" required>
+    <button type="submit">Сгенерировать 3 варианта</button>
+  </form>
+  {% else %}
+  <p class="mut">Подключи ключ Claude в разделе «Агент-разведчик» — и здесь появится генерация под конкретную аудиторию.</p>
+  {% endif %}
+  {% if gen_err %}<div class="flash err" style="margin-top:10px">{{ gen_err }}</div>{% endif %}
+  {% if generated %}
+  <div style="margin-top:12px">
+    {% for g in generated %}
+    <div class="card" style="background:#0d1117">
+      <div style="white-space:pre-wrap;font-size:14px">{{ g }}</div>
+      <button class="btn sm ghost" type="button" onclick="cp(this)" data-t="{{ g|e }}" style="margin-top:8px">копир.</button>
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+
+{% for cat, arr in templates.items() %}
+<div class="card">
+  <h2>{{ cat }}</h2>
+  {% for t in arr %}
+  <div class="card" style="background:#0d1117">
+    <div style="white-space:pre-wrap;font-size:14px">{{ t }}</div>
+    <button class="btn sm ghost" type="button" onclick="cp(this)" data-t="{{ t|e }}" style="margin-top:8px">копир.</button>
+  </div>
+  {% endfor %}
+</div>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script>
+function cp(btn){
+  navigator.clipboard.writeText(btn.getAttribute('data-t')).then(function(){
+    var o=btn.textContent; btn.textContent='✓ скопировано'; setTimeout(function(){btn.textContent=o},1200);
+  });
+}
+</script>
+{% endblock %}

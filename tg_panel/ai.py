@@ -105,6 +105,20 @@ def draft_outreach(store, channel: dict, about: str = "") -> str:
     return _call(store, prompt, max_tokens=400).strip()
 
 
+def draft_ad(store, audience: str, bot_username: str = "prowg_bot", n: int = 3) -> list:
+    """Сгенерировать рекламные креативы под аудиторию. Возвращает список текстов."""
+    prompt = (
+        f"Напиши {n} коротких рекламных поста для Telegram, продвигающих VPN-сервис. "
+        f"Аудитория/боль: {audience}. "
+        f"Призыв к действию — перейти в бота @{bot_username.lstrip('@')}. "
+        "Каждый пост: 2–4 строки, живой цепляющий текст, 1–2 эмодзи, без спама капсом. "
+        "Верни строго JSON-массив строк (каждая строка — отдельный пост)."
+    )
+    text = _call(store, prompt, max_tokens=900)
+    data = _extract_json(text)
+    return [str(x).strip() for x in data if str(x).strip()][:n]
+
+
 def score_channels(store, brief: str, channels: list) -> dict:
     """Оценить каналы под задачу. channels: [{username,title,subscribers,description}].
 
