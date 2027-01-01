@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Деньги — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Деньги</h1>
+<p class="sub">Сколько вложено, сколько заработано и где твои деньги окупаются лучше всего.</p>
+
+<div class="kpis">
+  <div class="kpi"><div class="v">{{ kpi.paid_spent }} ₽</div><div class="l">потрачено</div></div>
+  <div class="kpi"><div class="v">{{ kpi.revenue }} ₽</div><div class="l">выручка</div></div>
+  <div class="kpi"><div class="v" style="color:{{ '#4ade80' if kpi.net>=0 else '#f87171' }}">{{ kpi.net }} ₽</div><div class="l">прибыль</div></div>
+  <div class="kpi"><div class="v" style="color:{{ '#4ade80' if (kpi.roi_total or 0)>=0 else '#f87171' }}">{{ kpi.roi_total if kpi.roi_total is not none else '—' }}%</div><div class="l">ROI</div></div>
+  <div class="kpi"><div class="v">{{ kpi.cpa if kpi.cpa is not none else '—' }} ₽</div><div class="l">цена клиента (CPA)</div></div>
+  <div class="kpi"><div class="v">{{ kpi.signups }}</div><div class="l">клиентов с рекламы</div></div>
+</div>
+
+<div class="card">
+  <h2>🧮 Калькулятор бюджета</h2>
+  {% if has_cpa %}
+  <p class="mut" style="font-size:13px">По твоему текущему CPA {{ kpi.cpa }} ₽ и выручке {{ kpi.rev_per }} ₽ с клиента.</p>
+  <form method="get" action="/money" class="toolbar">
+    <span class="mut">Бюджет, ₽:</span>
+    <input name="budget" type="number" value="{{ budget }}" placeholder="10000" style="width:140px">
+    <button class="sm" type="submit">Посчитать</button>
+  </form>
+  {% if calc %}
+  <div class="kpis" style="margin-top:12px">
+    <div class="kpi"><div class="v">≈ {{ calc.clients }}</div><div class="l">клиентов за {{ calc.budget|int }} ₽</div></div>
+    <div class="kpi"><div class="v">≈ {{ calc.revenue|int if calc.revenue is not none else '—' }} ₽</div><div class="l">ожидаемая выручка</div></div>
+    <div class="kpi"><div class="v" style="color:{{ '#4ade80' if (calc.profit or 0)>=0 else '#f87171' }}">≈ {{ calc.profit|int if calc.profit is not none else '—' }} ₽</div><div class="l">ожидаемая прибыль</div></div>
+  </div>
+  {% if calc.alloc %}
+  <p class="mut" style="font-size:13px;margin-top:10px">Куда разложить — лучшие по ROI площадки:</p>
+  <ul>{% for a in calc.alloc %}<li>{{ a.channel }} — ROI {{ a.roi }}%</li>{% endfor %}</ul>
+  {% endif %}
+  {% endif %}
+  {% else %}
+  <p class="mut">Пока нет данных для расчёта. Проведи хотя бы одну закупку с подписками и выручкой в разделе «Закупка / ROI» — и калькулятор заработает.</p>
+  {% endif %}
+</div>
+
+<div class="row">
+  <div class="card">
+    <h2>🏆 Лучшие площадки (ROI)</h2>
+    {% if top %}
+    <table><tr><th>Канал</th><th>ROI</th><th>Потрачено</th><th>Выручка</th></tr>
+      {% for r in top %}<tr><td>{{ r.channel }}</td><td><span class="pill ok">{{ r.roi }}%</span></td><td>{{ r.spent|int }} ₽</td><td>{{ r.revenue|int }} ₽</td></tr>{% endfor %}
+    </table>
+    {% else %}<p class="mut">Нет окупившихся закупок.</p>{% endif %}
+  </div>
+  <div class="card">
+    <h2>🚫 Убыточные (не брать)</h2>
+    {% if worst %}
+    <table><tr><th>Канал</th><th>ROI</th><th>Потрачено</th></tr>
+      {% for r in worst %}<tr><td>{{ r.channel }}</td><td><span class="pill bad">{{ r.roi }}%</span></td><td>{{ r.spent|int }} ₽</td></tr>{% endfor %}
+    </table>
+    {% else %}<p class="mut">Убыточных пока нет.</p>{% endif %}
+  </div>
+</div>
+{% endblock %}

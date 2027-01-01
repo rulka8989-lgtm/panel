@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "46"
+PANEL_VERSION = "47"
 
 
 def get_api_saved():
@@ -1559,6 +1559,47 @@ def deals():
                            bot_username=_sales_bot(),
                            msg=request.args.get("msg", ""),
                            err=request.args.get("err", ""))
+
+
+@app.route("/money")
+def money_page():
+    items = store.list_deals()
+    paid_spent = revenue = signups = 0.0
+    ranked = []
+    for d in items:
+        m = _deal_metrics(d)
+        if d.price and d.status in ("оплачено", "вышло"):
+            paid_spent += d.price
+        revenue += d.revenue or 0
+        signups += d.signups or 0
+        if d.price and (d.revenue or 0) > 0 and m.get("roi") is not None:
+            ranked.append({"channel": d.channel, "roi": m["roi"],
+                           "spent": d.price, "revenue": d.revenue,
+                           "cpa": m.get("cpa")})
+    net = revenue - paid_spent
+    cpa = round(paid_spent / signups, 2) if signups else None
+    rev_per = round(revenue / signups, 2) if signups else None
+    roi_total = round(net / paid_spent * 100, 1) if paid_spent else None
+    ranked.sort(key=lambda x: x["roi"], reverse=True)
+    top = ranked[:5]
+    worst = [r for r in ranked if r["roi"] < 0][-5:]
+
+    # калькулятор: бюджет -> подписки/выручка по текущему CPA
+    budget = _to_float(request.args.get("budget"))
+    calc = None
+    if budget and cpa:
+        est_clients = int(budget / cpa)
+        est_revenue = round(est_clients * rev_per, 0) if rev_per else None
+        est_profit = round((est_revenue or 0) - budget, 0) if est_revenue is not None else None
+        calc = {"budget": budget, "clients": est_clients, "revenue": est_revenue,
+                "profit": est_profit,
+                "alloc": top[:3]}  # куда разложить — топ по ROI
+    kpi = {"paid_spent": round(paid_spent, 2), "revenue": round(revenue, 2),
+           "net": round(net, 2), "signups": int(signups), "cpa": cpa,
+           "rev_per": rev_per, "roi_total": roi_total}
+    return render_template("money.html", active="money", kpi=kpi, top=top,
+                           worst=worst, calc=calc, has_cpa=bool(cpa),
+                           budget=request.args.get("budget", ""))
 
 
 @app.route("/deals/add", methods=["POST"])
