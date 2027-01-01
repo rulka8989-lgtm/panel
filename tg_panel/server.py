@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "37"
+PANEL_VERSION = "38"
 
 
 def get_api_saved():
@@ -130,18 +130,29 @@ def scout_run():
     min_subs = max(0, _to_int(f.get("min_subs"), 0) or 0)
     per_kw = max(1, min(50, _to_int(f.get("per_kw"), 20) or 20))
     account_id = f.get("account_id", "auto")
+    # кандидаты: конкретный аккаунт, либо все живые (панель сама возьмёт не замороженного)
+    cand_accounts = []
     if account_id == "auto":
-        acc = store.pick_account(); acc_id = acc.id if acc else None
+        allacc = store.list_accounts()
+        cand_accounts = [a for a in allacc if a.status == "ready"] or allacc
     else:
-        acc_id = _to_int(account_id)
-    conn = store.get_connection(acc_id) if acc_id else None
-    if not conn:
-        return redir("/scout", err="Нет живого аккаунта для поиска")
-    api_id, api_hash, ss, proxy = conn
+        a = store.get_account(_to_int(account_id))
+        if a:
+            cand_accounts = [a]
+    candidates = []
+    for a in cand_accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            candidates.append({"id": a.id, "label": a.label,
+                               "api_id": conn[0], "api_hash": conn[1],
+                               "ss": conn[2], "proxy": conn[3]})
+    if not candidates:
+        return redir("/scout", err="Нет аккаунтов для поиска")
 
     def task(jid):
         jobs.set_progress(jid, 0, len(keywords))
-        jobs.log(jid, f"Агент ищет площадки по {len(keywords)} запросам. Мин. подписчиков: {min_subs}.")
+        jobs.log(jid, f"Агент ищет площадки по {len(keywords)} запросам. Мин. подписчиков: {min_subs}. "
+                      f"Кандидатов-аккаунтов: {len(candidates)}.")
 
         def log_cb(m):
             jobs.log(jid, m)
@@ -151,11 +162,10 @@ def scout_run():
 
         try:
             res = asyncio.run(analytics.discover_channels(
-                api_id, api_hash, ss, proxy, keywords,
+                candidates, keywords,
                 min_subs=min_subs, per_kw=per_kw, store=store,
                 log_cb=log_cb, progress_cb=progress_cb,
                 cancel_cb=lambda: jobs.is_cancelled(jid)))
-            store.mark_used(acc_id)
         except Exception as e:  # noqa: BLE001
             jobs.log(jid, f"Ошибка: {e}")
             res = {"found": 0, "new": 0}

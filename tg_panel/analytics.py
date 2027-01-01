@@ -531,15 +531,51 @@ def extract_ad_contact(text: str) -> str:
     return "@" + cands[0]
 
 
-async def discover_channels(api_id, api_hash, session_string, proxy, keywords,
+async def _pick_search_account(candidates, keywords, per_kw, log):
+    """Перебрать кандидатов и вернуть (app, первый_результат) для рабочего аккаунта.
+
+    Пропускает замороженные (FROZEN) и не входящие. Возвращает (None, None), если
+    ни один аккаунт не может искать.
+    """
+    from pyrogram import raw
+    probe = keywords[0] if keywords else "vpn"
+    for w in candidates:
+        app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+        try:
+            await app.start()
+        except Exception as e:  # noqa: BLE001
+            log(f"⤼ {w['label']}: не вошёл ({str(e)[:50]}) — пробую другой аккаунт")
+            continue
+        try:
+            first = await app.invoke(
+                raw.functions.contacts.Search(q=probe, limit=per_kw))
+            log(f"✓ Ищу аккаунтом {w['label']}")
+            return app, first
+        except Exception as e:  # noqa: BLE001
+            msg = str(e)
+            if "FROZEN" in msg.upper():
+                log(f"❄ {w['label']}: аккаунт заморожен Telegram — пробую другой")
+            else:
+                log(f"⤼ {w['label']}: поиск недоступен ({msg[:50]}) — пробую другой")
+            try:
+                await app.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+    return None, None
+
+
+async def discover_channels(candidates, keywords,
                             min_subs=0, per_kw=20, store=None,
                             log_cb=None, progress_cb=None, cancel_cb=None) -> dict:
     """Агент-разведчик: ищет публичные каналы/группы по ключевым словам.
 
-    Для каждого ключевого слова делает глобальный поиск Telegram (contacts.Search),
-    берёт найденные каналы/группы с @username, подтягивает число подписчиков и
-    описание, вытаскивает контакт по рекламе, фильтрует по мин. подписчикам и
-    складывает в список (store.upsert_found). Чтение, без каких-либо рассылок.
+    candidates — список аккаунтов-кандидатов {id,label,api_id,api_hash,ss,proxy};
+    панель берёт первый, кто реально может искать (не заморожен, входит). Для
+    каждого ключевого слова делает глобальный поиск Telegram (contacts.Search),
+    берёт каналы/группы с @username, подтягивает подписчиков и описание,
+    вытаскивает контакт по рекламе, фильтрует по мин. подписчикам и складывает в
+    список. Только чтение, без рассылок.
     """
     from pyrogram import raw
 
@@ -547,23 +583,30 @@ async def discover_channels(api_id, api_hash, session_string, proxy, keywords,
         if log_cb:
             log_cb(m)
 
-    result = {"found": 0, "new": 0, "seen": set()}
-    app = _client(api_id, api_hash, session_string, proxy)
-    await app.start()
+    result = {"found": 0, "new": 0, "seen": set(), "frozen_all": False}
+    app, first_result = await _pick_search_account(candidates, keywords, per_kw, log)
+    if app is None:
+        log("❄ Ни один из аккаунтов не может искать (заморожены или не входят). "
+            "Нужен «прогретый» живой аккаунт — проверь их в «Аккаунты» и используй тот, что не заморожен.")
+        result["frozen_all"] = True
+        return result
     try:
         for i, kw in enumerate(keywords):
             if cancel_cb and cancel_cb():
                 log("⛔ Остановлено.")
                 break
             log(f"🔎 Ищу по запросу: «{kw}»")
-            try:
-                found = await app.invoke(
-                    raw.functions.contacts.Search(q=kw, limit=per_kw))
-            except Exception as e:  # noqa: BLE001
-                log(f"   ошибка поиска «{kw}»: {str(e)[:60]}")
-                if progress_cb:
-                    progress_cb(i + 1, len(keywords))
-                continue
+            if i == 0 and first_result is not None:
+                found = first_result  # переиспользуем пробный поиск по первому слову
+            else:
+                try:
+                    found = await app.invoke(
+                        raw.functions.contacts.Search(q=kw, limit=per_kw))
+                except Exception as e:  # noqa: BLE001
+                    log(f"   ошибка поиска «{kw}»: {str(e)[:60]}")
+                    if progress_cb:
+                        progress_cb(i + 1, len(keywords))
+                    continue
             chats = getattr(found, "chats", []) or []
             for ch in chats:
                 uname = getattr(ch, "username", None)
