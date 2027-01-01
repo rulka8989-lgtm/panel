@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "45"
+PANEL_VERSION = "46"
 
 
 def get_api_saved():
@@ -114,15 +114,29 @@ def settings_proxy_shared():
 def scout_form():
     flt = request.args.get("status", "work")
     allfound = store.list_found()
+    # сводная оценка «бери сейчас»: живой + по теме + есть контакт
+    for r in allfound:
+        hs = r.get("health_score")
+        aic = r.get("ai_score")
+        contact = bool(r.get("ad_contact"))
+        base = hs if hs is not None else 0
+        r["take"] = round(base * 0.6 + (aic if aic is not None else 50) * 0.3
+                          + (20 if contact else 0), 1)
+        r["hot"] = (hs is not None and hs >= 60) and (aic is None or aic >= 55) and contact
+
     _hidden = ("подозрительный", "отказ", "blacklist", "deal")
     if flt == "all":
         found = allfound
     elif flt == "work":
         found = [r for r in allfound if r["status"] not in _hidden]
+    elif flt == "shortlist":
+        found = sorted([r for r in allfound if r["status"] not in _hidden and r["hot"]],
+                       key=lambda x: x["take"], reverse=True)
     else:
         found = [r for r in allfound if r["status"] == flt]
     counts = {"all": len(allfound),
               "work": sum(1 for r in allfound if r["status"] not in _hidden),
+              "shortlist": sum(1 for r in allfound if r["status"] not in _hidden and r["hot"]),
               "подозрительный": sum(1 for r in allfound if r["status"] == "подозрительный"),
               "blacklist": sum(1 for r in allfound if r["status"] == "blacklist")}
     key = (store.get_setting("claude_api_key") or "").strip()
@@ -1508,7 +1522,16 @@ def deals():
     paid_spent = 0.0  # потрачено только по оплаченным/вышедшим
     for d in items:
         m = _deal_metrics(d)
-        rows.append({"d": d, "m": m})
+        signal = None
+        roi = m.get("roi")
+        if roi is not None and d.status in ("оплачено", "вышло"):
+            if roi >= 50:
+                signal = ("🔁 масштабируй / повтори", "ok")
+            elif roi >= 0:
+                signal = ("ок, в плюсе", "new")
+            else:
+                signal = ("🚫 больше не брать", "bad")
+        rows.append({"d": d, "m": m, "signal": signal})
         signups += d.signups or 0
         revenue += d.revenue or 0
         if d.price:

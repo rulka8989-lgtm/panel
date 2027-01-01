@@ -44,6 +44,7 @@
   <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
     <h2 style="margin:0">Найденные площадки ({{ found|length }})</h2>
     <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='shortlist' else '' }}" href="/scout?status=shortlist" title="живой + по теме + есть контакт">🔥 Бери сейчас ({{ counts.shortlist }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='work' else '' }}" href="/scout?status=work">Рабочие ({{ counts.work }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='подозрительный' else '' }}" href="/scout?status=подозрительный">⚠ Подозрительные ({{ counts['подозрительный'] }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='blacklist' else '' }}" href="/scout?status=blacklist">⛔ ЧС ({{ counts['blacklist'] }})</a>
@@ -63,8 +64,8 @@
     <tr><th>Канал</th><th>Подписчики</th><th>🔬 Живой / накрутка</th><th>Охват</th><th>🤖 ИИ</th><th>Реклама</th><th>Статус</th><th></th></tr>
     {% for r in found %}
     <tr>
-      <td><a href="https://t.me/{{ r.username }}" target="_blank">@{{ r.username }}</a>
-        {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }} · {{ r.kind or '' }}</div>{% endif %}</td>
+      <td>{% if r.hot %}<span title="бери сейчас: живой, по теме, есть контакт">🔥</span> {% endif %}<a href="https://t.me/{{ r.username }}" target="_blank">@{{ r.username }}</a>
+        {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }} · {{ r.kind or '' }}{% if r.seen_count and r.seen_count>1 %} · находился {{ r.seen_count }}×{% endif %}</div>{% endif %}</td>
       <td>{{ r.subscribers or '—' }}</td>
       <td>
         {% if r.health_score is not none %}

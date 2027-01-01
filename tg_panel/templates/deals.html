@@ -71,7 +71,8 @@
         </form>
       </td>
       <td>{{ m.cpa if m.cpa is not none else '—' }}</td>
-      <td>{% if m.roi is not none %}<span class="pill {{ 'ok' if m.roi>=0 else 'bad' }}">{{ m.roi }}%</span>{% else %}—{% endif %}</td>
+      <td>{% if m.roi is not none %}<span class="pill {{ 'ok' if m.roi>=0 else 'bad' }}">{{ m.roi }}%</span>{% else %}—{% endif %}
+        {% if r.signal %}<div class="mut" style="font-size:11px"><span class="pill {{ r.signal[1] }}">{{ r.signal[0] }}</span></div>{% endif %}</td>
       <td>
         <form method="post" action="/deals/status" style="margin:0">
           <input type="hidden" name="deal_id" value="{{ d.id }}">
