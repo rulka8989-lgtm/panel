@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "41"
+PANEL_VERSION = "42"
 
 
 def get_api_saved():

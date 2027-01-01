@@ -38,6 +38,8 @@
     <div class="kpi"><div class="v">{{ stats.median_views or '—' }}</div><div class="l">медиана просмотров</div></div>
     <div class="kpi"><div class="v">{{ stats.avg_forwards or '—' }}</div><div class="l">репосты (сред.)</div></div>
     <div class="kpi"><div class="v">{{ stats.avg_reactions or '—' }}</div><div class="l">реакции (сред.)</div></div>
+    <div class="kpi"><div class="v">{{ stats.avg_comments if stats.avg_comments is not none else '—' }}</div><div class="l">комментарии (сред.)</div></div>
+    <div class="kpi"><div class="v">{{ stats.comment_rate if stats.comment_rate is not none else '—' }}%</div><div class="l">комментов к просмотрам</div></div>
   </div>
 
   {% if buy %}

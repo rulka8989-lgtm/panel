@@ -37,14 +37,22 @@ class ChatStats:
     median_views: float | None
     avg_forwards: float | None
     avg_reactions: float | None
-    engagement_rate: float | None  # (реакции+пересылки+комменты)/просмотры, %
-    err_percent: float | None       # просмотры/подписчики, % (охват поста)
+    avg_comments: float | None = None   # среднее число комментариев на пост
+    posts_with_comments: int = 0        # у скольких постов есть обсуждение
+    engagement_rate: float | None = None  # (реакции+пересылки)/просмотры, %
+    err_percent: float | None = None      # просмотры/подписчики, % (охват поста)
     active_hours: dict = field(default_factory=dict)  # час(UTC) -> доля %
     content_mix: dict = field(default_factory=dict)    # тип -> доля %
     top_hours_local: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        # доля комментариев к просмотрам, %
+        if self.avg_comments and self.avg_views:
+            d["comment_rate"] = round(self.avg_comments / self.avg_views * 100, 2)
+        else:
+            d["comment_rate"] = None
+        return d
 
 
 def parse_proxy(value) -> dict | None:
@@ -116,6 +124,7 @@ async def _analyze_on(app, chat, limit=300, tz_offset_hours=0) -> ChatStats:
         views: list[int] = []
         forwards: list[int] = []
         reactions: list[int] = []
+        comments: list[int] = []
         dates: list[datetime] = []
         hours = Counter()
         content = Counter()
@@ -130,6 +139,11 @@ async def _analyze_on(app, chat, limit=300, tz_offset_hours=0) -> ChatStats:
                 views.append(msg.views)
             if msg.forwards is not None:
                 forwards.append(msg.forwards)
+
+            # комментарии (через linked-обсуждение канала)
+            rep = getattr(msg, "replies", None)
+            if rep is not None and getattr(rep, "replies", None) is not None:
+                comments.append(int(rep.replies))
 
             r = 0
             if getattr(msg, "reactions", None):
@@ -154,10 +168,12 @@ async def _analyze_on(app, chat, limit=300, tz_offset_hours=0) -> ChatStats:
         avg_reactions = (
             round(statistics.mean(reactions), 2) if any(reactions) else None
         )
+        avg_comments = round(statistics.mean(comments), 2) if comments else None
+        posts_with_comments = sum(1 for c in comments if c > 0)
 
         engagement_rate = None
         if avg_views:
-            signal = (avg_reactions or 0) + (avg_forwards or 0)
+            signal = (avg_reactions or 0) + (avg_forwards or 0) + (avg_comments or 0)
             engagement_rate = round(signal / avg_views * 100, 2)
 
         err_percent = None
@@ -191,6 +207,8 @@ async def _analyze_on(app, chat, limit=300, tz_offset_hours=0) -> ChatStats:
             median_views=median_views,
             avg_forwards=avg_forwards,
             avg_reactions=avg_reactions,
+            avg_comments=avg_comments,
+            posts_with_comments=posts_with_comments,
             engagement_rate=engagement_rate,
             err_percent=err_percent,
             active_hours=active_hours,
@@ -694,6 +712,15 @@ def health_verdict(stats) -> dict:
         score, label = 14, "⚠ вероятно накручен (мало просмотров)"
 
     notes = []
+    # комментарии — сильный признак живой аудитории (ботам его не подделать)
+    ac = d.get("avg_comments")
+    pwc = d.get("posts_with_comments") or 0
+    if ac and ac >= 1 and pwc >= max(2, posts * 0.2):
+        notes.append(f"живое обсуждение (~{ac:g} комм/пост)")
+        score = min(100, score + 12)
+    elif ac is not None and ac < 0.3 and subs and subs >= 10000:
+        notes.append("почти без комментариев")
+        score = max(5, score - 6)
     # неровные просмотры — возможны закупы/боты всплесками
     if av and med and med < av * 0.4:
         notes.append("неровные просмотры")
