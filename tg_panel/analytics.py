@@ -912,6 +912,71 @@ async def converse_accounts(workers, phrases=None, rounds=30,
     return result
 
 
+async def check_frozen_parallel(workers, store, concurrency=8,
+                                log_cb=None, progress_cb=None, cancel_cb=None) -> dict:
+    """Проверить аккаунты на ЗАМОРОЗКУ (параллельно).
+
+    Обычная проверка ловит только вход. Заморозка видна лишь при вызове активного
+    метода: у замороженного аккаунта он падает с FROZEN_METHOD_INVALID. Пробуем
+    лёгкий поиск contacts.Search — если FROZEN, помечаем аккаунт как «frozen».
+    Статусы: ready (жив и не заморожен), frozen (заморожен), dead (не вошёл).
+    """
+    from pyrogram import raw
+
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"ok": 0, "frozen": 0, "dead": 0}
+    done = {"n": 0}
+
+    def log(m):
+        if log_cb:
+            log_cb(m)
+
+    async def one(w):
+        async with sem:
+            if cancel_cb and cancel_cb():
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+            except Exception as e:  # noqa: BLE001
+                store.set_health(w["id"], "dead", error=str(e)[:200])
+                result["dead"] += 1
+                log(f"✗ {w['label']}: не вошёл — {str(e)[:50]}")
+            else:
+                try:
+                    me = await app.get_me()
+                    try:
+                        await app.invoke(raw.functions.contacts.Search(q="a", limit=1))
+                        store.set_health(w["id"], "ready", me.id, me.username)
+                        result["ok"] += 1
+                        log(f"✓ {w['label']}: жив, не заморожен")
+                    except Exception as e:  # noqa: BLE001
+                        if "FROZEN" in str(e).upper():
+                            store.set_health(w["id"], "frozen", me.id, me.username,
+                                             error="FROZEN_METHOD_INVALID")
+                            result["frozen"] += 1
+                            log(f"❄ {w['label']}: ЗАМОРОЖЕН")
+                        else:
+                            store.set_health(w["id"], "ready", me.id, me.username)
+                            result["ok"] += 1
+                            log(f"✓ {w['label']}: жив (проверка дала {str(e)[:40]})")
+                except Exception as e:  # noqa: BLE001
+                    store.set_health(w["id"], "dead", error=str(e)[:200])
+                    result["dead"] += 1
+                    log(f"✗ {w['label']}: ошибка — {str(e)[:50]}")
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                done["n"] += 1
+                if progress_cb:
+                    progress_cb(done["n"], len(workers))
+
+    await asyncio.gather(*(one(w) for w in workers))
+    return result
+
+
 async def set_bios_parallel(workers, bio, pause=3.0, concurrency=8,
                             log_cb=None, done_cb=None, cancel_cb=None) -> dict:
     """Параллельно задать описание (био / «о себе») аккаунтам.

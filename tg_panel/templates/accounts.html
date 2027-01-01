@@ -102,6 +102,7 @@
     <button class="chip on" data-st="" onclick="setStatus(this,'')">Все</button>
     <button class="chip" data-st="ready" onclick="setStatus(this,'ready')">Живые</button>
     <button class="chip" data-st="dead" onclick="setStatus(this,'dead')">Мёртвые</button>
+    <button class="chip" data-st="frozen" onclick="setStatus(this,'frozen')">❄ Замороженные</button>
     {% if groups %}
     <select id="grp" onchange="applyFilters()" style="width:auto"><option value="">все группы</option>{% for g in groups %}<option value="{{ g }}">{{ g }}</option>{% endfor %}</select>
     {% endif %}
@@ -109,6 +110,7 @@
       <option value="added">по дате</option><option value="label">по метке</option><option value="status">по статусу</option>
     </select>
     <form method="post" action="/accounts/check_all" style="margin:0"><button class="ghost btn sm" type="submit">↻ Проверить все</button></form>
+    <form method="post" action="/accounts/check_frozen" style="margin:0"><button class="ghost btn sm" type="submit" title="проверить все на заморозку Telegram">❄ Проверить на заморозку</button></form>
   </div>
 
   <div id="bulkbar" class="bulkbar">
@@ -135,7 +137,12 @@
       <td>{% if a.username %}@{{ a.username }}{% else %}<span class="mut">id {{ a.tg_user_id or '—' }}</span>{% endif %}</td>
       <td class="mut">{{ a.age_est or '—' }}</td>
       <td class="mut">{{ a.group_label or '—' }}</td>
-      <td><span class="pill {{ 'ok' if a.status=='ready' else ('bad' if a.status=='dead' else 'new') }}" title="{{ a.last_error or '' }}">{{ a.status }}</span></td>
+      <td>
+        {% if a.status=='frozen' %}<span class="pill bad" title="Заморожен Telegram — нельзя искать/действовать">❄ заморожен</span>
+        {% elif a.status=='ready' %}<span class="pill ok">жив</span>
+        {% elif a.status=='dead' %}<span class="pill bad" title="{{ a.last_error or '' }}">мёртв</span>
+        {% else %}<span class="pill new" title="{{ a.last_error or '' }}">{{ a.status }}</span>{% endif %}
+      </td>
       <td class="mut" style="font-size:12px">{% if a.proxy %}{{ a.proxy.scheme }}://{{ a.proxy.hostname }}{% elif shared_proxy_str %}общий{% else %}—{% endif %}</td>
       <td><a href="/account/{{ a.id }}" class="btn ghost sm">подробнее</a></td>
     </tr>

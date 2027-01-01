@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "39"
+PANEL_VERSION = "40"
 
 
 def get_api_saved():
@@ -949,6 +949,46 @@ def accounts_check_selected():
     if not accounts:
         return redir("/", err="Не выбраны аккаунты")
     return _start_check_job(accounts)
+
+
+@app.route("/accounts/check_frozen", methods=["POST"])
+def accounts_check_frozen():
+    ids = _ids_from(request.form.get("ids", ""))
+    accounts = [a for a in store.list_accounts() if a.id in ids] if ids else store.list_accounts()
+    if not accounts:
+        return redir("/", err="Нет аккаунтов")
+    concurrency = max(1, min(len(accounts), _to_int(request.form.get("concurrency"), 8) or 8))
+    workers = []
+    for a in accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            workers.append({"id": a.id, "label": a.label,
+                            "api_id": conn[0], "api_hash": conn[1],
+                            "ss": conn[2], "proxy": conn[3]})
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(workers))
+        jobs.log(jid, f"Проверяю {len(workers)} аккаунтов на заморозку (параллельно, {concurrency} сразу)…")
+
+        def log_cb(m):
+            jobs.log(jid, m)
+
+        def progress_cb(n, t):
+            jobs.set_progress(jid, n, t)
+
+        try:
+            res = asyncio.run(analytics.check_frozen_parallel(
+                workers, store, concurrency=concurrency,
+                log_cb=log_cb, progress_cb=progress_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"ok": 0, "frozen": 0, "dead": 0}
+        jobs.log(jid, f"Итог: живых {res.get('ok', 0)}, ЗАМОРОЖЕНО {res.get('frozen', 0)}, не вошли {res.get('dead', 0)}")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Проверка на заморозку", task, len(workers))
+    return redirect(f"/job/{jid}/view")
 
 
 def _start_check_job(accounts):

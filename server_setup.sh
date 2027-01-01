@@ -4,7 +4,7 @@
 # даже на свежих Python (3.14) и голых VPS без gcc.
 set -e
 cd "$(dirname "$0")"
-echo ">> server_setup сборка 39 (ИИ-режим агента: Claude API подбирает запросы и оценивает каналы)"
+echo ">> server_setup сборка 40 (кнопка: проверить все аккаунты на заморозку)"
 echo ">> Каталог: $(pwd)"
 mkdir -p data
 
