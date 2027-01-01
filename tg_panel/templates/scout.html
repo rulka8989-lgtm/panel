@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Агент-разведчик — TG Dispatcher{% endblock %}
+{% block body %}
+<h1>Агент-разведчик</h1>
+<p class="sub">Задаёшь задание — аккаунт ищет каналы и чаты по теме, собирает подписчиков и контакт по рекламе, складывает в список. Дальше ты решаешь, куда заходить. Это поиск и анализ, не рассылка.</p>
+
+<div class="card">
+  <h2>Задание агенту</h2>
+  <form method="post" action="/scout/run">
+    <label>Ключевые слова / темы — по одному в строке</label>
+    <textarea name="keywords" style="min-height:120px" placeholder="vpn&#10;обход блокировок&#10;прокси&#10;анонимность&#10;крипта новости" required></textarea>
+    <div class="row3">
+      <div><label>Искать от кого (аккаунт)</label>
+        <select name="account_id">
+          <option value="auto">авто (любой живой)</option>
+          {% for a in accounts %}<option value="{{ a.id }}">{{ a.label }}{% if a.username %} · @{{ a.username }}{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div><label>Мин. подписчиков</label><input name="min_subs" type="number" value="1000"></div>
+      <div><label>Сколько на запрос</label><input name="per_kw" type="number" value="20" min="1" max="50"></div>
+    </div>
+    <div><button type="submit">🔎 Запустить поиск</button></div>
+  </form>
+</div>
+
+<div class="card">
+  <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+    <h2 style="margin:0">Найденные площадки ({{ found|length }})</h2>
+    {% if found %}
+    <form method="post" action="/scout/delete" onsubmit="return confirm('Очистить весь список найденного?')" style="margin:0">
+      <input type="hidden" name="all" value="1"><button class="ghost sm" type="submit">Очистить список</button>
+    </form>
+    {% endif %}
+  </div>
+  {% if found %}
+  <table>
+    <tr><th>Канал</th><th>Тип</th><th>Подписчики</th><th>Реклама</th><th>Нашёлся по</th><th>Статус</th><th></th></tr>
+    {% for r in found %}
+    <tr>
+      <td><a href="https://t.me/{{ r.username }}" target="_blank">@{{ r.username }}</a>
+        {% if r.title %}<div class="mut" style="font-size:11px">{{ r.title }}</div>{% endif %}</td>
+      <td>{{ r.kind or '—' }}</td>
+      <td>{{ r.subscribers or '—' }}</td>
+      <td>{% if r.ad_contact %}<span class="mut" style="font-size:12px">{{ r.ad_contact }}</span>{% else %}<span class="mut">—</span>{% endif %}</td>
+      <td class="mut" style="font-size:12px">{{ r.query or '' }}</td>
+      <td>
+        <form method="post" action="/scout/status" style="margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <select name="status" onchange="this.form.submit()">
+            {% for s in ['new','интересно','позже','отказ','deal'] %}
+            <option value="{{ s }}" {{ 'selected' if r.status==s }}>{{ s }}</option>{% endfor %}
+          </select>
+        </form>
+      </td>
+      <td style="white-space:nowrap">
+        <form method="post" action="/analyze" style="display:inline;margin:0">
+          <input type="hidden" name="chat" value="@{{ r.username }}">
+          <input type="hidden" name="account_id" value="auto">
+          <input type="hidden" name="limit" value="200">
+          <input type="hidden" name="tz_offset_hours" value="-7">
+          <button class="btn sm ghost" type="submit" title="анализ охвата/ER">анализ</button>
+        </form>
+        <form method="post" action="/scout/to_deal" style="display:inline;margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <button class="btn sm" type="submit" title="в трекер закупки">в трекер</button>
+        </form>
+        <form method="post" action="/scout/delete" style="display:inline;margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <button class="danger" type="submit">✕</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="mut" style="font-size:12px;margin-top:10px">«анализ» — посмотреть охват и ER канала (и CPM, если впишешь цену). «в трекер» — завести площадку в разделе «Закупка / ROI» с реф-ссылкой. Писать админам агент сам не будет — это делаешь ты.</p>
+  {% else %}
+  <p class="mut">Пока пусто. Задай ключевые слова выше и запусти поиск.</p>
+  {% endif %}
+</div>
+{% endblock %}

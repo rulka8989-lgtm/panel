@@ -512,6 +512,108 @@ async def claim_usernames_parallel(workers, pool, check_delay=3.0, concurrency=8
     return result
 
 
+def extract_ad_contact(text: str) -> str:
+    """Вытащить рекламный контакт (@username / t.me/...) из описания канала."""
+    import re
+    if not text:
+        return ""
+    ats = re.findall(r"@([A-Za-z][A-Za-z0-9_]{3,31})", text)
+    links = re.findall(r"t\.me/([A-Za-z][A-Za-z0-9_]{3,31})", text)
+    cands = ats + links
+    if not cands:
+        return ""
+    low = text.lower()
+    # предпочитаем контакт рядом со словом «реклам»
+    for m in re.finditer(r"@([A-Za-z][A-Za-z0-9_]{3,31})", text):
+        seg = low[max(0, m.start() - 40):m.start() + 40]
+        if "реклам" in seg or "adver" in seg or "сотруднич" in seg:
+            return "@" + m.group(1)
+    return "@" + cands[0]
+
+
+async def discover_channels(api_id, api_hash, session_string, proxy, keywords,
+                            min_subs=0, per_kw=20, store=None,
+                            log_cb=None, progress_cb=None, cancel_cb=None) -> dict:
+    """Агент-разведчик: ищет публичные каналы/группы по ключевым словам.
+
+    Для каждого ключевого слова делает глобальный поиск Telegram (contacts.Search),
+    берёт найденные каналы/группы с @username, подтягивает число подписчиков и
+    описание, вытаскивает контакт по рекламе, фильтрует по мин. подписчикам и
+    складывает в список (store.upsert_found). Чтение, без каких-либо рассылок.
+    """
+    from pyrogram import raw
+
+    def log(m):
+        if log_cb:
+            log_cb(m)
+
+    result = {"found": 0, "new": 0, "seen": set()}
+    app = _client(api_id, api_hash, session_string, proxy)
+    await app.start()
+    try:
+        for i, kw in enumerate(keywords):
+            if cancel_cb and cancel_cb():
+                log("⛔ Остановлено.")
+                break
+            log(f"🔎 Ищу по запросу: «{kw}»")
+            try:
+                found = await app.invoke(
+                    raw.functions.contacts.Search(q=kw, limit=per_kw))
+            except Exception as e:  # noqa: BLE001
+                log(f"   ошибка поиска «{kw}»: {str(e)[:60]}")
+                if progress_cb:
+                    progress_cb(i + 1, len(keywords))
+                continue
+            chats = getattr(found, "chats", []) or []
+            for ch in chats:
+                uname = getattr(ch, "username", None)
+                if not uname:
+                    # у канала может быть список usernames
+                    us = getattr(ch, "usernames", None)
+                    if us:
+                        uname = getattr(us[0], "username", None)
+                if not uname:
+                    continue
+                if uname in result["seen"]:
+                    continue
+                is_broadcast = getattr(ch, "broadcast", False)
+                is_group = getattr(ch, "megagroup", False) or getattr(ch, "gigagroup", False)
+                if not (is_broadcast or is_group):
+                    continue
+                result["seen"].add(uname)
+                subs, desc = 0, ""
+                try:
+                    full = await app.get_chat(uname)
+                    subs = getattr(full, "members_count", None) or 0
+                    desc = getattr(full, "description", "") or ""
+                except Exception:  # noqa: BLE001
+                    pass
+                if subs < min_subs:
+                    continue
+                kind = "канал" if is_broadcast else "группа"
+                contact = extract_ad_contact(desc)
+                title = getattr(ch, "title", "") or uname
+                result["found"] += 1
+                if store is not None:
+                    is_new = store.upsert_found(uname, title=title, kind=kind,
+                                                subscribers=subs, ad_contact=contact,
+                                                query=kw)
+                    if is_new:
+                        result["new"] += 1
+                log(f"   ✓ @{uname} · {subs} подп. · {kind}"
+                    + (f" · реклама {contact}" if contact else ""))
+                await asyncio.sleep(0.4)  # щадим аккаунт
+            if progress_cb:
+                progress_cb(i + 1, len(keywords))
+    finally:
+        try:
+            await app.stop()
+        except Exception:  # noqa: BLE001
+            pass
+    result["seen"] = len(result["seen"])
+    return result
+
+
 async def list_owned_channels(api_id, api_hash, session_string, proxy=None) -> list:
     """Каналы, которыми аккаунт ВЛАДЕЕТ (создал). Для сверки с записями панели.
 

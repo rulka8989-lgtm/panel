@@ -127,6 +127,21 @@ class Store:
             )
             c.execute(
                 """
+                CREATE TABLE IF NOT EXISTS found_channels (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE,
+                    title TEXT,
+                    kind TEXT,
+                    subscribers INTEGER,
+                    ad_contact TEXT,
+                    query TEXT,
+                    status TEXT NOT NULL DEFAULT 'new',
+                    found_at REAL NOT NULL
+                )
+                """
+            )
+            c.execute(
+                """
                 CREATE TABLE IF NOT EXISTS channels (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     account_id INTEGER NOT NULL,
@@ -474,3 +489,50 @@ class Store:
     def delete_channel_record(self, rec_id: int) -> None:
         with self._conn() as c:
             c.execute("DELETE FROM channels WHERE id=?", (rec_id,))
+
+    # ---- найденные агентом каналы ----
+    def upsert_found(self, username, title=None, kind=None, subscribers=None,
+                     ad_contact=None, query=None) -> bool:
+        """Добавить/обновить найденный канал. True если новый."""
+        with self._conn() as c:
+            row = c.execute("SELECT id FROM found_channels WHERE username=?",
+                            (username,)).fetchone()
+            if row:
+                c.execute("UPDATE found_channels SET title=COALESCE(?,title),"
+                          " kind=COALESCE(?,kind), subscribers=COALESCE(?,subscribers),"
+                          " ad_contact=COALESCE(?,ad_contact), query=COALESCE(?,query)"
+                          " WHERE id=?",
+                          (title, kind, subscribers, ad_contact, query, row["id"]))
+                return False
+            c.execute("INSERT INTO found_channels(username,title,kind,subscribers,"
+                      "ad_contact,query,status,found_at) VALUES(?,?,?,?,?,?, 'new', ?)",
+                      (username, title, kind, subscribers, ad_contact, query, time.time()))
+            return True
+
+    def list_found(self, status: str | None = None) -> list[dict]:
+        with self._conn() as c:
+            if status:
+                rows = c.execute("SELECT * FROM found_channels WHERE status=?"
+                                 " ORDER BY COALESCE(subscribers,-1) DESC, found_at DESC",
+                                 (status,)).fetchall()
+            else:
+                rows = c.execute("SELECT * FROM found_channels"
+                                 " ORDER BY COALESCE(subscribers,-1) DESC, found_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_found_status(self, rec_id: int, status: str) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE found_channels SET status=? WHERE id=?", (status, rec_id))
+
+    def get_found(self, rec_id: int) -> dict | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM found_channels WHERE id=?", (rec_id,)).fetchone()
+        return dict(r) if r else None
+
+    def delete_found(self, rec_id: int) -> None:
+        with self._conn() as c:
+            c.execute("DELETE FROM found_channels WHERE id=?", (rec_id,))
+
+    def clear_found(self) -> None:
+        with self._conn() as c:
+            c.execute("DELETE FROM found_channels")

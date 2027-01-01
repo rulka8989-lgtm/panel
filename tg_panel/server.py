@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "36"
+PANEL_VERSION = "37"
 
 
 def get_api_saved():
@@ -108,6 +108,90 @@ def settings_proxy_shared():
             store.set_proxy(a.id, None)
         msg = "Общий прокси сохранён и включён для ВСЕХ аккаунтов (индивидуальные очищены)"
     return redir("/", msg=msg)
+
+
+@app.route("/scout", methods=["GET"])
+def scout_form():
+    found = store.list_found()
+    return render_template("scout.html", active="scout",
+                           accounts=store.list_accounts(), found=found,
+                           bot_username=_sales_bot(),
+                           msg=request.args.get("msg", ""),
+                           err=request.args.get("err", ""))
+
+
+@app.route("/scout/run", methods=["POST"])
+def scout_run():
+    f = request.form
+    keywords = [x.strip() for x in (f.get("keywords") or "").splitlines() if x.strip()]
+    if not keywords:
+        return redir("/scout", err="Задай хотя бы одно ключевое слово")
+    keywords = keywords[:40]
+    min_subs = max(0, _to_int(f.get("min_subs"), 0) or 0)
+    per_kw = max(1, min(50, _to_int(f.get("per_kw"), 20) or 20))
+    account_id = f.get("account_id", "auto")
+    if account_id == "auto":
+        acc = store.pick_account(); acc_id = acc.id if acc else None
+    else:
+        acc_id = _to_int(account_id)
+    conn = store.get_connection(acc_id) if acc_id else None
+    if not conn:
+        return redir("/scout", err="Нет живого аккаунта для поиска")
+    api_id, api_hash, ss, proxy = conn
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(keywords))
+        jobs.log(jid, f"Агент ищет площадки по {len(keywords)} запросам. Мин. подписчиков: {min_subs}.")
+
+        def log_cb(m):
+            jobs.log(jid, m)
+
+        def progress_cb(n, t):
+            jobs.set_progress(jid, n, t)
+
+        try:
+            res = asyncio.run(analytics.discover_channels(
+                api_id, api_hash, ss, proxy, keywords,
+                min_subs=min_subs, per_kw=per_kw, store=store,
+                log_cb=log_cb, progress_cb=progress_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+            store.mark_used(acc_id)
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"found": 0, "new": 0}
+        jobs.log(jid, f"Готово: найдено {res.get('found', 0)} (новых {res.get('new', 0)}). "
+                      f"Открой раздел «Агент-разведчик», чтобы разобрать список.")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Поиск площадок (агент)", task, len(keywords))
+    return redirect(f"/job/{jid}/view")
+
+
+@app.route("/scout/status", methods=["POST"])
+def scout_status():
+    store.set_found_status(_to_int(request.form.get("id")), request.form.get("status", "new"))
+    return redir("/scout", msg="Статус обновлён")
+
+
+@app.route("/scout/to_deal", methods=["POST"])
+def scout_to_deal():
+    rec = store.get_found(_to_int(request.form.get("id")))
+    if not rec:
+        return redir("/scout", err="Запись не найдена")
+    store.add_deal(channel="@" + rec["username"], subscribers=rec.get("subscribers"),
+                   note=(f"контакт: {rec['ad_contact']}" if rec.get("ad_contact") else ""),
+                   ref_code=_make_ref_code(rec["username"]))
+    store.set_found_status(rec["id"], "deal")
+    return redir("/scout", msg=f"@{rec['username']} → в трекер закупки (создана реф-ссылка)")
+
+
+@app.route("/scout/delete", methods=["POST"])
+def scout_delete():
+    if request.form.get("all") == "1":
+        store.clear_found()
+        return redir("/scout", msg="Список найденного очищен")
+    store.delete_found(_to_int(request.form.get("id")))
+    return redir("/scout", msg="Удалено")
 
 
 @app.route("/talk", methods=["GET"])
