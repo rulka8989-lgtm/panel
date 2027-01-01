@@ -43,6 +43,22 @@
   </div>
 </form>
 
+<form method="post" action="/bio/apply">
+  <input type="hidden" name="ids" value="{{ sel_ids }}">
+  <div class="card">
+    <h2>📝 Описание (био) — всем или выбранным</h2>
+    <p class="mut" style="font-size:13px">Один текст на все аккаунты. Лимит Telegram — 70 символов.</p>
+    <label>Текст описания</label>
+    <input name="bio" maxlength="70" placeholder="напр. Быстрый VPN · @prowg_bot" required>
+    <label style="display:inline-flex;align-items:center;gap:8px;margin-top:8px"><input type="checkbox" name="all_accounts" value="1" style="width:auto"> применить ко ВСЕМ аккаунтам ({{ total }}), игнорируя выбор</label>
+    <div class="row">
+      <div><label>Пауза у каждого, сек</label><input name="pause" type="number" value="3" step="0.5"></div>
+      <div><label>Сколько аккаунтов одновременно</label><input name="concurrency" type="number" value="8" min="1"></div>
+    </div>
+    <div><button type="submit" onclick="return confirm('Поставить описание? (выбранным: {{ selected|length }}, либо всем если отмечена галочка)')">Поставить описание</button></div>
+  </div>
+</form>
+
 <form method="post" action="/photos/apply" enctype="multipart/form-data">
   <input type="hidden" name="ids" value="{{ sel_ids }}">
   <div class="card">

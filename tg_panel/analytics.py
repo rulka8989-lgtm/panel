@@ -767,6 +767,75 @@ async def converse_accounts(workers, phrases=None, rounds=30,
     return result
 
 
+async def set_bios_parallel(workers, bio, pause=3.0, concurrency=8,
+                            log_cb=None, done_cb=None, cancel_cb=None) -> dict:
+    """Параллельно задать описание (био / «о себе») аккаунтам.
+
+    workers: список dict {id, label, api_id, api_hash, ss, proxy}. bio — один
+    текст на всех (до 70 символов по лимиту Telegram).
+    """
+    try:
+        from pyrogram.errors import FloodWait
+    except Exception:  # noqa: BLE001
+        FloodWait = None
+
+    sem = asyncio.Semaphore(max(1, int(concurrency)))
+    result = {"ok": 0, "fail": 0}
+
+    def log(msg):
+        if log_cb:
+            log_cb(msg)
+
+    async def worker(w):
+        label = w["label"]
+        async with sem:
+            if cancel_cb and cancel_cb():
+                if done_cb:
+                    done_cb()
+                return
+            app = _client(w["api_id"], w["api_hash"], w["ss"], w["proxy"])
+            try:
+                await app.start()
+            except Exception as e:  # noqa: BLE001
+                log(f"✗ {label}: не вошёл — {str(e)[:70]}")
+                result["fail"] += 1
+                if done_cb:
+                    done_cb()
+                return
+            try:
+                log(f"▶ {label}: ставлю описание")
+                try:
+                    await app.update_profile(bio=bio)
+                    log(f"✓ {label}: описание обновлено")
+                    result["ok"] += 1
+                except Exception as e:  # noqa: BLE001
+                    if FloodWait and isinstance(e, FloodWait):
+                        wait = min(int(getattr(e, "value", pause) or pause), 90)
+                        log(f"   {label}: подождать {wait}с, пробую снова")
+                        await asyncio.sleep(wait)
+                        try:
+                            await app.update_profile(bio=bio)
+                            log(f"✓ {label}: описание обновлено")
+                            result["ok"] += 1
+                        except Exception as e2:  # noqa: BLE001
+                            log(f"✗ {label}: не удалось — {str(e2)[:60]}")
+                            result["fail"] += 1
+                    else:
+                        log(f"✗ {label}: не удалось — {str(e)[:60]}")
+                        result["fail"] += 1
+                await asyncio.sleep(pause)
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
+                if done_cb:
+                    done_cb()
+
+    await asyncio.gather(*(worker(w) for w in workers))
+    return result
+
+
 async def set_photos_parallel(workers, pause=4.0, concurrency=6,
                               log_cb=None, done_cb=None, cancel_cb=None) -> dict:
     """Параллельно поставить каждому аккаунту его аватарку.

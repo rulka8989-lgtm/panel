@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "35"
+PANEL_VERSION = "36"
 
 
 def get_api_saved():
@@ -251,6 +251,7 @@ def profile_form():
     allacc = store.list_accounts()
     selected = [a for a in allacc if a.id in ids] if ids else allacc
     return render_template("profile.html", active="profile", selected=selected,
+                           total=len(allacc),
                            sel_ids=",".join(str(a.id) for a in selected))
 
 
@@ -327,6 +328,61 @@ def profile_apply():
         jobs.finish(jid, result={"ok": ok, "total": len(accounts)})
 
     jid = jobs.run_bg("Оформление профилей", task, len(accounts))
+    return redirect(f"/job/{jid}/view")
+
+
+@app.route("/bio/apply", methods=["POST"])
+def bio_apply():
+    f = request.form
+    if f.get("all_accounts") == "1":
+        accounts = store.list_accounts()
+    else:
+        ids = _ids_from(f.get("ids", ""))
+        accounts = [a for a in store.list_accounts() if a.id in ids]
+    if not accounts:
+        return redir("/profile", err="Нет аккаунтов для описания")
+    bio = (f.get("bio") or "").strip()
+    if not bio:
+        return redir("/profile", err="Введи текст описания")
+    if len(bio) > 70:
+        bio = bio[:70]  # лимит Telegram
+    pause = max(0.0, _to_float(f.get("pause"), 3.0) or 3.0)
+    concurrency = max(1, min(len(accounts), _to_int(f.get("concurrency"), 8) or 8))
+
+    workers = []
+    for a in accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            workers.append({"id": a.id, "label": a.label,
+                            "api_id": conn[0], "api_hash": conn[1],
+                            "ss": conn[2], "proxy": conn[3]})
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(workers))
+        jobs.log(jid, f"Описание «{bio}» для {len(workers)} аккаунтов. Одновременно: {concurrency}, пауза {pause:g}с.")
+        done = {"n": 0}
+
+        def log_cb(msg):
+            jobs.log(jid, msg)
+
+        def done_cb():
+            done["n"] += 1
+            jobs.set_progress(jid, done["n"], len(workers))
+
+        try:
+            res = asyncio.run(analytics.set_bios_parallel(
+                workers, bio, pause=pause, concurrency=concurrency,
+                log_cb=log_cb, done_cb=done_cb,
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"ok": 0, "fail": len(workers)}
+        if jobs.is_cancelled(jid):
+            jobs.log(jid, "⛔ Остановлено.")
+        jobs.log(jid, f"Готово: обновлено {res.get('ok', 0)}, с ошибкой {res.get('fail', 0)}")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg("Описание аккаунтов", task, len(workers))
     return redirect(f"/job/{jid}/view")
 
 
