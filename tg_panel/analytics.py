@@ -660,15 +660,26 @@ async def discover_channels(candidates, keywords,
                 kind = "канал" if is_broadcast else "группа"
                 contact = extract_ad_contact(desc)
                 title = getattr(ch, "title", "") or uname
-                result["found"] += 1
                 if store is not None:
-                    is_new = store.upsert_found(uname, title=title, kind=kind,
-                                                subscribers=subs, ad_contact=contact,
-                                                query=kw)
-                    if is_new:
+                    up = store.upsert_found(uname, title=title, kind=kind,
+                                            subscribers=subs, ad_contact=contact,
+                                            query=kw)
+                    # уже отработанные (ЧС/отказ/сделка/подозрительный) не поднимаем
+                    if not up["new"] and up["status"] in (
+                            "blacklist", "отказ", "deal", "подозрительный"):
+                        result["skipped"] = result.get("skipped", 0) + 1
+                        log(f"   ↩ @{uname}: уже в базе ({up['status']}) — пропускаю")
+                        continue
+                    if up["new"]:
                         result["new"] += 1
-                log(f"   ✓ @{uname} · {subs} подп. · {kind}"
-                    + (f" · реклама {contact}" if contact else ""))
+                        log(f"   ✓ НОВЫЙ @{uname} · {subs} подп. · {kind}"
+                            + (f" · реклама {contact}" if contact else ""))
+                    else:
+                        result["seen_again"] = result.get("seen_again", 0) + 1
+                        log(f"   ✓ @{uname} · {subs} подп. (уже был, {up['seen']}-й раз)")
+                else:
+                    log(f"   ✓ @{uname} · {subs} подп. · {kind}")
+                result["found"] += 1
                 await asyncio.sleep(0.4)  # щадим аккаунт
             if progress_cb:
                 progress_cb(i + 1, len(keywords))

@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "44"
+PANEL_VERSION = "45"
 
 
 def get_api_saved():
@@ -114,15 +114,17 @@ def settings_proxy_shared():
 def scout_form():
     flt = request.args.get("status", "work")
     allfound = store.list_found()
+    _hidden = ("подозрительный", "отказ", "blacklist", "deal")
     if flt == "all":
         found = allfound
     elif flt == "work":
-        found = [r for r in allfound if r["status"] not in ("подозрительный", "отказ")]
+        found = [r for r in allfound if r["status"] not in _hidden]
     else:
         found = [r for r in allfound if r["status"] == flt]
     counts = {"all": len(allfound),
-              "work": sum(1 for r in allfound if r["status"] not in ("подозрительный", "отказ")),
-              "подозрительный": sum(1 for r in allfound if r["status"] == "подозрительный")}
+              "work": sum(1 for r in allfound if r["status"] not in _hidden),
+              "подозрительный": sum(1 for r in allfound if r["status"] == "подозрительный"),
+              "blacklist": sum(1 for r in allfound if r["status"] == "blacklist")}
     key = (store.get_setting("claude_api_key") or "").strip()
     key_mask = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("задан" if key else "")
     return render_template("scout.html", active="scout",
@@ -241,8 +243,9 @@ def scout_run():
             except Exception as e:  # noqa: BLE001
                 jobs.log(jid, f"⚠ ИИ-оценка не удалась ({str(e)[:60]}).")
 
-        jobs.log(jid, f"Готово: найдено {res.get('found', 0)} (новых {res.get('new', 0)}). "
-                      f"Открой раздел «Агент-разведчик», чтобы разобрать список.")
+        jobs.log(jid, f"Готово: новых {res.get('new', 0)}, уже были {res.get('seen_again', 0)}, "
+                      f"пропущено отработанных/ЧС {res.get('skipped', 0)}. "
+                      f"Смотри «Рабочие» — там только свежие и не отсеянные.")
         jobs.finish(jid, result=res)
 
     jid = jobs.run_bg("Поиск площадок (агент)", task, len(keywords))
@@ -292,11 +295,16 @@ def scout_deep():
         except Exception as e:  # noqa: BLE001
             jobs.log(jid, f"Ошибка: {e}")
             res = {"checked": 0, "suspicious": 0}
-        # автоотсев: низкое здоровье (<40) -> в «подозрительный»
+        # автоотсев: совсем плохие (<25) -> сразу в ЧС; 25-40 -> «подозрительный»
         filtered = 0
         for r in store.list_found():
-            if r.get("health_score") is not None and r["health_score"] < 40 \
-                    and r["status"] in ("new", "интересно"):
+            hs = r.get("health_score")
+            if hs is None or r["status"] not in ("new", "интересно"):
+                continue
+            if hs < 25:
+                store.set_found_status(r["id"], "blacklist")
+                filtered += 1
+            elif hs < 40:
                 store.set_found_status(r["id"], "подозрительный")
                 filtered += 1
         jobs.log(jid, f"Готово: проверено {res.get('checked', 0)}. "

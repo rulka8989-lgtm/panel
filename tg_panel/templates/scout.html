@@ -46,6 +46,7 @@
     <div style="display:flex;gap:6px;flex-wrap:wrap">
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='work' else '' }}" href="/scout?status=work">Рабочие ({{ counts.work }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='подозрительный' else '' }}" href="/scout?status=подозрительный">⚠ Подозрительные ({{ counts['подозрительный'] }})</a>
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='blacklist' else '' }}" href="/scout?status=blacklist">⛔ ЧС ({{ counts['blacklist'] }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='all' else '' }}" href="/scout?status=all">Все ({{ counts.all }})</a>
     </div>
     {% if found %}
@@ -85,7 +86,7 @@
         <form method="post" action="/scout/status" style="margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
           <select name="status" onchange="this.form.submit()">
-            {% for s in ['new','интересно','позже','подозрительный','отказ','deal'] %}
+            {% for s in ['new','интересно','позже','бартер','подозрительный','отказ','blacklist','deal'] %}
             <option value="{{ s }}" {{ 'selected' if r.status==s }}>{{ s }}</option>{% endfor %}
           </select>
         </form>
@@ -109,6 +110,11 @@
         <form method="post" action="/scout/to_deal" style="display:inline;margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
           <button class="btn sm" type="submit" title="в трекер закупки">в трекер</button>
+        </form>
+        <form method="post" action="/scout/status" style="display:inline;margin:0" title="в чёрный список — больше не покажется">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <input type="hidden" name="status" value="blacklist">
+          <button class="btn sm ghost" type="submit">⛔</button>
         </form>
         <form method="post" action="/scout/delete" style="display:inline;margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">

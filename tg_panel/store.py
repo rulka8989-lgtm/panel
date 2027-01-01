@@ -73,6 +73,8 @@ _MIGRATIONS = {
         "reach": "REAL",
         "verdict": "TEXT",
         "health_score": "INTEGER",
+        "last_seen": "REAL",
+        "seen_count": "INTEGER NOT NULL DEFAULT 1",
     },
 }
 
@@ -500,22 +502,29 @@ class Store:
 
     # ---- найденные агентом каналы ----
     def upsert_found(self, username, title=None, kind=None, subscribers=None,
-                     ad_contact=None, query=None) -> bool:
-        """Добавить/обновить найденный канал. True если новый."""
+                     ad_contact=None, query=None) -> dict:
+        """Добавить/обновить найденный канал.
+
+        Возвращает {"new": bool, "status": текущий_статус, "seen": сколько_раз_встречался}.
+        Статус существующего НЕ трогаем (чтобы отработанные/ЧС не воскресали как new).
+        """
+        now = time.time()
         with self._conn() as c:
-            row = c.execute("SELECT id FROM found_channels WHERE username=?",
+            row = c.execute("SELECT id, status, seen_count FROM found_channels WHERE username=?",
                             (username,)).fetchone()
             if row:
+                sc = (row["seen_count"] or 1) + 1
                 c.execute("UPDATE found_channels SET title=COALESCE(?,title),"
                           " kind=COALESCE(?,kind), subscribers=COALESCE(?,subscribers),"
-                          " ad_contact=COALESCE(?,ad_contact), query=COALESCE(?,query)"
-                          " WHERE id=?",
-                          (title, kind, subscribers, ad_contact, query, row["id"]))
-                return False
+                          " ad_contact=COALESCE(?,ad_contact), query=COALESCE(?,query),"
+                          " last_seen=?, seen_count=? WHERE id=?",
+                          (title, kind, subscribers, ad_contact, query, now, sc, row["id"]))
+                return {"new": False, "status": row["status"], "seen": sc}
             c.execute("INSERT INTO found_channels(username,title,kind,subscribers,"
-                      "ad_contact,query,status,found_at) VALUES(?,?,?,?,?,?, 'new', ?)",
-                      (username, title, kind, subscribers, ad_contact, query, time.time()))
-            return True
+                      "ad_contact,query,status,found_at,last_seen,seen_count)"
+                      " VALUES(?,?,?,?,?,?, 'new', ?, ?, 1)",
+                      (username, title, kind, subscribers, ad_contact, query, now, now))
+            return {"new": True, "status": "new", "seen": 1}
 
     def list_found(self, status: str | None = None) -> list[dict]:
         with self._conn() as c:
