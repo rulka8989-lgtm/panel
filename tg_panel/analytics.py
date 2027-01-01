@@ -1463,20 +1463,42 @@ async def check_many(accounts: list, store, concurrency: int = 5, progress_cb=No
 
     done = {"n": 0}
 
+    from pyrogram import raw
+
     async def one(acc):
         async with sem:
             if cancel_cb and cancel_cb():
                 return
+            api_id, api_hash, session_string, proxy = store.get_connection(acc.id)
+            app = _client(api_id, api_hash, session_string, proxy)
             try:
-                api_id, api_hash, session_string, proxy = store.get_connection(acc.id)
-                who = await whoami(api_id, api_hash, session_string, proxy)
-                store.set_health(acc.id, "ready", who["id"], who["username"], None)
-                result["ok"] += 1
-                st = "жив @" + (who["username"] or str(who["id"]))
+                await app.start()
+                me = await app.get_me()
+                # проверяем не только вход, но и заморозку (активный метод)
+                try:
+                    await app.invoke(raw.functions.contacts.Search(q="a", limit=1))
+                    store.set_health(acc.id, "ready", me.id, me.username, None)
+                    result["ok"] += 1
+                    st = "жив @" + (me.username or str(me.id))
+                except Exception as e:  # noqa: BLE001
+                    if "FROZEN" in str(e).upper():
+                        store.set_health(acc.id, "frozen", me.id, me.username,
+                                         "FROZEN_METHOD_INVALID")
+                        result["frozen"] = result.get("frozen", 0) + 1
+                        st = "❄ ЗАМОРОЖЕН"
+                    else:
+                        store.set_health(acc.id, "ready", me.id, me.username, None)
+                        result["ok"] += 1
+                        st = "жив @" + (me.username or str(me.id))
             except Exception as e:  # noqa: BLE001
                 store.set_health(acc.id, "dead", error=str(e)[:300])
                 result["dead"] += 1
                 st = "мёртв: " + str(e)[:60]
+            finally:
+                try:
+                    await app.stop()
+                except Exception:  # noqa: BLE001
+                    pass
             done["n"] += 1
             if progress_cb:
                 progress_cb(done["n"], len(accounts), f"{acc.label}: {st}")

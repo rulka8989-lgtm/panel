@@ -29,7 +29,7 @@ from .store import Store
 app = Flask(__name__)
 store = Store()
 
-PANEL_VERSION = "47"
+PANEL_VERSION = "48"
 
 
 def get_api_saved():
@@ -124,7 +124,7 @@ def scout_form():
                           + (20 if contact else 0), 1)
         r["hot"] = (hs is not None and hs >= 60) and (aic is None or aic >= 55) and contact
 
-    _hidden = ("подозрительный", "отказ", "blacklist", "deal")
+    _hidden = ("подозрительный", "отказ", "blacklist", "deal", "бартер")
     if flt == "all":
         found = allfound
     elif flt == "work":
@@ -138,6 +138,7 @@ def scout_form():
               "work": sum(1 for r in allfound if r["status"] not in _hidden),
               "shortlist": sum(1 for r in allfound if r["status"] not in _hidden and r["hot"]),
               "подозрительный": sum(1 for r in allfound if r["status"] == "подозрительный"),
+              "бартер": sum(1 for r in allfound if r["status"] == "бартер"),
               "blacklist": sum(1 for r in allfound if r["status"] == "blacklist")}
     key = (store.get_setting("claude_api_key") or "").strip()
     key_mask = (key[:6] + "…" + key[-4:]) if len(key) > 12 else ("задан" if key else "")
@@ -355,6 +356,64 @@ def scout_contact():
     if ok:
         return redir("/scout", msg=f"Отправил в бот: контакт @{rec['username']} и черновик. Открой Telegram.")
     return redir("/scout", err=f"Бот не отправил ({err}). Контакт: {manager_link}")
+
+
+def _scout_candidates():
+    allacc = store.list_accounts()
+    cand_accounts = [a for a in allacc if a.status == "ready"] or allacc
+    out = []
+    for a in cand_accounts:
+        conn = store.get_connection(a.id)
+        if conn:
+            out.append({"id": a.id, "label": a.label, "api_id": conn[0],
+                        "api_hash": conn[1], "ss": conn[2], "proxy": conn[3]})
+    return out
+
+
+@app.route("/scout/similar", methods=["POST"])
+def scout_similar():
+    """Найти похожие каналы на заданный (по теме/запросу + ИИ)."""
+    import re
+    rec = store.get_found(_to_int(request.form.get("id")))
+    if not rec:
+        return redir("/scout", err="Канал не найден")
+    kws = []
+    if rec.get("query"):
+        kws.append(rec["query"])
+    kws += [w.lower() for w in re.findall(r"[A-Za-zА-Яа-я]{4,}", rec.get("title") or "")][:3]
+    if ai.available(store):
+        try:
+            gen = ai.expand_keywords(
+                store, f"каналы, похожие на @{rec['username']} ({rec.get('title') or ''}) — та же тема и аудитория", n=10)
+            kws += gen
+        except Exception:  # noqa: BLE001
+            pass
+    seen = set()
+    kws = [k for k in kws if k and not (k.lower() in seen or seen.add(k.lower()))][:15]
+    if not kws:
+        return redir("/scout", err="Не удалось собрать запросы для похожих")
+    candidates = _scout_candidates()
+    if not candidates:
+        return redir("/scout", err="Нет живого аккаунта для поиска")
+
+    def task(jid):
+        jobs.set_progress(jid, 0, len(kws))
+        jobs.log(jid, f"Ищу каналы, похожие на @{rec['username']}. Запросы: {', '.join(kws)}")
+        try:
+            res = asyncio.run(analytics.discover_channels(
+                candidates, kws, min_subs=0, per_kw=15, store=store,
+                log_cb=lambda m: jobs.log(jid, m),
+                progress_cb=lambda n, t: jobs.set_progress(jid, n, t),
+                cancel_cb=lambda: jobs.is_cancelled(jid)))
+        except Exception as e:  # noqa: BLE001
+            jobs.log(jid, f"Ошибка: {e}")
+            res = {"new": 0, "seen_again": 0, "skipped": 0}
+        jobs.log(jid, f"Похожие: новых {res.get('new', 0)}, уже были {res.get('seen_again', 0)}. "
+                      "Смотри «Рабочие».")
+        jobs.finish(jid, result=res)
+
+    jid = jobs.run_bg(f"Похожие на @{rec['username']}", task, len(kws))
+    return redirect(f"/job/{jid}/view")
 
 
 @app.route("/scout/status", methods=["POST"])
@@ -1161,7 +1220,7 @@ def _start_check_job(accounts):
             cancel_cb=lambda: jobs.is_cancelled(jid)))
         if jobs.is_cancelled(jid):
             jobs.log(jid, "⛔ Остановлено пользователем")
-        jobs.log(jid, f"Готово: живых {res['ok']}, мёртвых {res['dead']}")
+        jobs.log(jid, f"Готово: живых {res.get('ok', 0)}, ❄ заморожено {res.get('frozen', 0)}, мёртвых {res.get('dead', 0)}")
         jobs.finish(jid, result=res)
     jid = jobs.run_bg("Проверка аккаунтов", task, len(accounts))
     return redirect(f"/job/{jid}/view")

@@ -47,6 +47,7 @@
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='shortlist' else '' }}" href="/scout?status=shortlist" title="живой + по теме + есть контакт">🔥 Бери сейчас ({{ counts.shortlist }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='work' else '' }}" href="/scout?status=work">Рабочие ({{ counts.work }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='подозрительный' else '' }}" href="/scout?status=подозрительный">⚠ Подозрительные ({{ counts['подозрительный'] }})</a>
+      <a style="text-decoration:none" class="chip {{ 'on' if flt=='бартер' else '' }}" href="/scout?status=бартер">🤝 Бартер ({{ counts['бартер'] }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='blacklist' else '' }}" href="/scout?status=blacklist">⛔ ЧС ({{ counts['blacklist'] }})</a>
       <a style="text-decoration:none" class="chip {{ 'on' if flt=='all' else '' }}" href="/scout?status=all">Все ({{ counts.all }})</a>
     </div>
@@ -103,6 +104,10 @@
           <input type="hidden" name="limit" value="200">
           <input type="hidden" name="tz_offset_hours" value="-7">
           <button class="btn sm ghost" type="submit" title="анализ охвата/ER">анализ</button>
+        </form>
+        <form method="post" action="/scout/similar" style="display:inline;margin:0">
+          <input type="hidden" name="id" value="{{ r.id }}">
+          <button class="btn sm ghost" type="submit" title="найти похожие каналы">похожие</button>
         </form>
         <form method="post" action="/scout/contact" style="display:inline;margin:0">
           <input type="hidden" name="id" value="{{ r.id }}">
